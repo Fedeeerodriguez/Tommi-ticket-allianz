@@ -25,7 +25,11 @@ def _es_allianz(direccion: str) -> bool:
 
 
 def _es_babilonia(direccion: str) -> bool:
-    return direccion.lower() in set(config.BABILONIA_ADDRESSES)
+    """Una casilla nuestra (nunca es el cliente). Antes solo contaba hola@: integraciones@ quedaba como
+    'cliente' de todo lo que llega ahí y un correo sin n° de ticket se pegaba al último ticket abierto."""
+    d = (direccion or "").strip().lower()
+    propias = {x.lower() for x in config.BABILONIA_ADDRESSES} | {config.BUZON, config.GMAIL_LECTURA_BUZON.lower()}
+    return d in propias or d.endswith("@babilonia.ai")
 
 
 def extraer(correo: Correo, clf: Clasificacion | None = None) -> dict:
