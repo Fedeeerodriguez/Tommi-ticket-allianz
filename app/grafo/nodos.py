@@ -173,9 +173,13 @@ def n_upsert_ticket(estado: EstadoCorreo, repo: Repositorio) -> dict:
         # Etapa 3: el acuse de un trámite que abrimos desde el panel ("[EXT] <nuestro asunto>").
         ticket = enlazar_tramite(repo, _etapa(estado))
     if not ticket:
-        ticket = repo.buscar_ticket(None, ent.get("poliza"), ent.get("cliente_correo"))
-        # Otro n° de ticket de Allianz es otro ticket, aunque sea de la misma póliza o cliente.
-        if ticket and ent.get("nro_ticket") and ticket.get("nro_ticket") not in (None, "", ent["nro_ticket"]):
+        # Por cliente solo si el correo lo manda el cliente: en un correo de Allianz la otra dirección suele
+        # ser el asesor (o una casilla nuestra), que tiene muchos casos abiertos a la vez.
+        cliente = None if es_correo_allianz(correo.remitente or "") else ent.get("cliente_correo")
+        ticket = repo.buscar_ticket(None, ent.get("poliza"), cliente)
+        # Con n° de ticket de Allianz, solo se une a un ticket con ese mismo n°: otro n° (o un ticket sin n°,
+        # que es otro caso de la misma póliza) es otro ticket. Si no, el n° nuevo quedaba con el título viejo.
+        if ticket and ent.get("nro_ticket") and ticket.get("nro_ticket") != ent["nro_ticket"]:
             ticket = None
     if ticket:
         ticket_id = ticket["id"]
