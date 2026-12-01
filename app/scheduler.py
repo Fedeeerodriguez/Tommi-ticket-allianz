@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 
-from app import config
+from app import config, vigia
 from app.acciones import despachar_pendientes
 from app.acciones.motor import escanear_inactividad, escanear_vencimientos
 from app.db import RepositorioPostgres, get_repo
@@ -54,8 +54,27 @@ def job_intake(repo, grafo, emisor, lector=None, fuente=None) -> dict:
             correo.fallo = True  # el lector lo deja sin leer: se reintenta en el próximo ciclo
             log.exception("intake: falló procesando un correo (%s)", getattr(correo, "message_id", "?"))
     desp = despachar_pendientes(repo, emisor)
-    log.info("intake[%s]: %d correos · despacho=%s", fuente, nuevos, desp.get("conteo"))
-    return {"correos": nuevos, "despacho": desp}
+    estado = getattr(lector, "estado", "ok")
+    if estado == "ok":  # el vigía avisa si esto deja de pasar
+        try:
+            vigia.marcar_ok(repo)
+        except Exception:  # noqa: BLE001
+            log.exception("intake: no se pudo guardar la hora de lectura")
+    log.info("intake[%s]: %d correos · despacho=%s%s", fuente, nuevos, desp.get("conteo"),
+             "" if estado == "ok" else f" · lectura: {estado}")
+    return {"correos": nuevos, "despacho": desp, "lectura": estado}
+
+
+def job_vigia(repo, arranque) -> dict:
+    """Avisa por Telegram si el intake lleva más de INTAKE_ALERTA_MIN sin leer la casilla."""
+    try:
+        res = vigia.revisar(repo, arranque)
+    except Exception:  # noqa: BLE001
+        log.exception("vigía: no se pudo revisar el intake")
+        return {"estado": "error"}
+    if res["avisado"] or res["estado"] != "ok":
+        log.warning("vigía: intake %s (%s min sin lectura)", res["estado"], res["minutos"])
+    return res
 
 
 def job_inactividad(repo, emisor) -> dict:
@@ -153,6 +172,9 @@ def construir_scheduler():
     sched.add_job(lambda: job_intake(repo, grafo, emisor), "interval",
                   seconds=config.POLL_SEGUNDOS, id="intake", max_instances=1,
                   coalesce=True, next_run_time=__import__("datetime").datetime.now())
+    arranque = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+    sched.add_job(lambda: job_vigia(repo, arranque), "interval", minutes=5, id="vigia",
+                  max_instances=1, coalesce=True)
     sched.add_job(lambda: job_inactividad(repo, emisor), "cron", hour=8, minute=0, id="inactividad")
     sched.add_job(lambda: job_sla(repo, emisor), "interval", minutes=60, id="sla")
     sched.add_job(lambda: job_retencion(repo), "cron", hour=3, minute=30, id="retencion")
@@ -194,6 +216,8 @@ def construir_scheduler():
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Red de seguridad: ninguna conexión sin timeout propio (SMTP, HTTP) puede colgar un job para siempre.
+    __import__("socket").setdefaulttimeout(120)
     sched, _ = construir_scheduler()
     print(f"\nMODO: {'DRY-RUN' if config.DRY_RUN else 'LIVE'} | "
           f"intake cada {config.POLL_SEGUNDOS}s | inactividad 08:00 UTC | retención 03:30 UTC")

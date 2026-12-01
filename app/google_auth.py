@@ -72,6 +72,18 @@ def cargar_credenciales(buzon: str = "envio"):
     return creds if (creds and creds.valid) else None
 
 
+# Sin esto httplib2 espera para siempre: una llamada colgada a Gmail trababa el intake entero (01/12, 2 h sin
+# leer la casilla) porque el job corre de a uno (max_instances=1) y los ciclos siguientes se saltean.
+GMAIL_TIMEOUT_S = 60
+
+
+def _http_con_timeout(creds):
+    import google_auth_httplib2
+    import httplib2
+
+    return google_auth_httplib2.AuthorizedHttp(creds, http=httplib2.Http(timeout=GMAIL_TIMEOUT_S))
+
+
 def construir_servicio(buzon: str = "envio"):
     """Cliente de la Gmail API de esa casilla ('envio' o 'lectura'), o None si no hay credenciales/libs."""
     creds = cargar_credenciales(buzon)
@@ -80,7 +92,7 @@ def construir_servicio(buzon: str = "envio"):
     try:
         from googleapiclient.discovery import build
 
-        return build("gmail", "v1", credentials=creds, cache_discovery=False)
+        return build("gmail", "v1", http=_http_con_timeout(creds), cache_discovery=False)
     except ImportError:
         log.warning("google-api-python-client no instalado; Gmail API no disponible")
         return None

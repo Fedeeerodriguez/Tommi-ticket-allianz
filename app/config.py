@@ -291,6 +291,16 @@ TELEGRAM_CECI_CHAT_ID = os.getenv("TELEGRAM_CECI_CHAT_ID", "")
 def telegram_chats() -> list[str]:
     return [c.strip() for c in str(TELEGRAM_CECI_CHAT_ID or "").split(",") if c.strip()]
 
+
+# Vigía del intake (01/12): si pasan más de INTAKE_ALERTA_MIN sin leer la casilla, aviso por Telegram a estos chats
+# (los técnicos, no Ceci/Jime). Mismo bot; el chat id sale escribiéndole /start. Vacío = solo log de error.
+TELEGRAM_ALERTAS_CHAT_ID = os.getenv("TELEGRAM_ALERTAS_CHAT_ID", "")
+INTAKE_ALERTA_MIN = int(os.getenv("INTAKE_ALERTA_MIN", "30"))
+
+
+def telegram_alertas_chats() -> list[str]:
+    return [c.strip() for c in str(TELEGRAM_ALERTAS_CHAT_ID or "").split(",") if c.strip()]
+
 # Intervalo de polling IMAP (segundos).
 POLL_SEGUNDOS = int(os.getenv("POLL_SEGUNDOS", "90"))
 
