@@ -8,11 +8,12 @@ Qué le llega (cada cosa una sola vez, a todos los chats de TELEGRAM_CECI_CHAT_I
   - los correos retenidos para su visto bueno (acciones `pendiente_ceci`): la escalación a Allianz con copia a
     la ejecutiva y a Penny, los trámites que se abren con la solicitud firmada, las instrucciones al cliente…
 
-Cada mensaje trae dos botones (Ceci, 17/11):
+Cada mensaje trae tres botones (Ceci, 17/11; Fede, 01/12):
   - ✅ Autorizar → sale tal cual.
   - ✏️ Modificar → el bot le pide el texto corregido, listo para enviar; el próximo mensaje que mande en ese
     chat (o la respuesta a ese mensaje) es lo que sale. En la guía también se pueden mandar solo los datos
     ("Monto: … / Solicitud: …"): sale una versión nueva para autorizar.
+  - 🚫 No enviar → no hace falta mandarlo: no sale nada y queda registrado en el ticket (como descartar en el panel).
 Solo se aceptan los chats configurados; a "/start" se le contesta su chat id (para configurarlo).
 Lo que hace cada botón con la guía lo decide app/acciones/aprobaciones.py (lo mismo que el panel).
 
@@ -34,6 +35,7 @@ log = logging.getLogger(__name__)
 
 Transporte = Callable[[str, dict], dict]  # (método, payload) → respuesta "result" de la Bot API
 _OFFSET = "telegram_offset"
+NO_ENVIAR = "🚫 No enviar"
 PIDE_TEXTO = ("✏️ Mándame el texto corregido, listo para enviar, en un solo mensaje. Sale exactamente lo que "
               "escribas.")
 
@@ -126,7 +128,8 @@ def cerrar_mensaje(ap: dict, leyenda: str, transporte: Optional[Transporte] = No
 def _botones(ap: dict) -> dict:
     v = f"{ap['id']}:{ap.get('version') or 1}"
     return {"inline_keyboard": [[{"text": "✅ Autorizar", "callback_data": f"ap:{v}"},
-                                 {"text": "✏️ Modificar", "callback_data": f"mo:{v}"}]]}
+                                 {"text": "✏️ Modificar", "callback_data": f"mo:{v}"}],
+                                [{"text": NO_ENVIAR, "callback_data": f"de:{v}"}]]}
 
 
 def texto_mensaje(ap: dict, ticket: dict) -> str:
@@ -150,7 +153,7 @@ def texto_mensaje(ap: dict, ticket: dict) -> str:
     sin = mensajes_etapa.faltan_del_ticket(datos)
     if sin:
         pie = f"⚠️ Al ticket le falta {' y '.join(sin)}: así no se puede autorizar.\n{pie}"
-    return f"{cab}\n\n{ap['texto']}\n\n{pie}"
+    return f"{cab}\n\n{ap['texto']}\n\n{pie}\nSi no hace falta mandarla, toca No enviar."
 
 
 def como_responder(datos: dict) -> str:
@@ -223,7 +226,8 @@ def _payload(a: dict) -> dict:
 
 def _botones_accion(accion_id: int) -> dict:
     return {"inline_keyboard": [[{"text": "✅ Autorizar", "callback_data": f"aa:{accion_id}"},
-                                 {"text": "✏️ Modificar", "callback_data": f"am:{accion_id}"}]]}
+                                 {"text": "✏️ Modificar", "callback_data": f"am:{accion_id}"}],
+                                [{"text": NO_ENVIAR, "callback_data": f"an:{accion_id}"}]]}
 
 
 def texto_accion(a: dict, ticket: dict) -> str:
@@ -242,7 +246,8 @@ def texto_accion(a: dict, ticket: dict) -> str:
             meta.append(f"Asunto: {p['asunto']}")
         if p.get("adjuntos"):
             meta.append(f"Adjuntos: {', '.join(x.get('nombre', '?') for x in p['adjuntos'])}")
-    pie = "Si está bien, toca Autorizar y sale tal cual. Para cambiarlo, toca Modificar y mándame el texto corregido."
+    pie = ("Si está bien, toca Autorizar y sale tal cual. Para cambiarlo, toca Modificar y mándame el texto corregido. "
+           "Si no hace falta mandarlo, toca No enviar.")
     return "\n".join([cab, *meta, "", cuerpo, "", pie])
 
 
@@ -279,6 +284,16 @@ def autorizar_accion(repo: Repositorio, accion_id: int, por: str, texto: Optiona
     return {"ok": True, "motivo": "Autorizado: sale en el próximo ciclo.", "plan": [{"accion_id": accion_id}]}
 
 
+def no_enviar_accion(repo: Repositorio, accion_id: int, por: str) -> dict:
+    """Ceci decide que no hace falta mandarlo: la acción queda `rechazada` (igual que descartar en el panel)."""
+    a = _accion_pendiente(repo, accion_id)
+    if not a:
+        return {"ok": False, "motivo": "Eso ya no está esperando aprobación.", "plan": []}
+    repo.actualizar_accion(accion_id, "rechazada", {"rechazado_por": por, "motivo": "no enviar (Telegram)"})
+    repo.agregar_evento(a["ticket_id"], None, "no_enviar", f"No se envió: {por} marcó que no hacía falta"[:200])
+    return {"ok": True, "motivo": "Listo: no se envía.", "plan": []}
+
+
 # ─────────────────────────── botones y respuestas ───────────────────────────
 def _quien(usuario: dict) -> str:
     return "telegram:" + (usuario.get("username") or usuario.get("first_name") or str(usuario.get("id", "?")))
@@ -296,7 +311,7 @@ def _boton(repo: Repositorio, cq: dict, enviar: Transporte, chat: str) -> dict:
     accion, _, resto = (cq.get("data") or "").partition(":")
     mid = (cq.get("message") or {}).get("message_id")
     por = _quien(cq.get("from") or {})
-    if accion in ("aa", "am"):
+    if accion in ("aa", "am", "an"):
         res = _boton_accion(repo, accion, resto, por, chat, mid, enviar)
         enviar("answerCallbackQuery", {"callback_query_id": cq["id"], "text": res["motivo"][:190],
                                        "show_alert": not res["ok"]})
@@ -316,7 +331,7 @@ def _boton(repo: Repositorio, cq: dict, enviar: Transporte, chat: str) -> dict:
         else:
             _esperar_texto(repo, chat, f"ap:{ap['id']}:{version}", enviar, mid)
             res = {"ok": True, "motivo": "Mándame el texto corregido.", "plan": [], "esperando": True}
-    elif accion == "de":  # botón de los mensajes viejos
+    elif accion == "de":  # 🚫 No enviar (y el Descartar de los mensajes viejos)
         res = aprobaciones.descartar(repo, ap["id"], por)
     else:
         res = {"ok": False, "motivo": "Botón desconocido.", "plan": []}
@@ -324,7 +339,7 @@ def _boton(repo: Repositorio, cq: dict, enviar: Transporte, chat: str) -> dict:
                                    "show_alert": not res["ok"]})
     if res["ok"] and ap and accion in ("ap", "de"):
         leyenda = ("✅ Autorizada: ya salió al cliente y al asesor." if accion == "ap"
-                   else "🗑 Descartada: no se mandó nada.")
+                   else "🚫 No enviada: no se mandó nada.")
         cerrar(repo, f"ap:{ap['id']}", leyenda, enviar, ap)
     elif ap and res.get("version", 0) > int(ap.get("version") or 1):  # se completó con datos del ticket
         cerrar(repo, f"ap:{ap['id']}", f"✏️ Reemplazada por la versión {res['version']} (abajo).", enviar, ap)
@@ -341,6 +356,11 @@ def _boton_accion(repo: Repositorio, accion: str, resto: str, por: str, chat: st
             return {"ok": False, "motivo": "Eso ya no está esperando aprobación.", "plan": []}
         _esperar_texto(repo, chat, f"ac:{accion_id}", enviar, mid)
         return {"ok": True, "motivo": "Mándame el texto corregido.", "plan": [], "esperando": True}
+    if accion == "an":
+        res = no_enviar_accion(repo, accion_id, por)
+        if res["ok"]:
+            cerrar(repo, f"ac:{accion_id}", "🚫 No enviado: no salió nada.", enviar)
+        return res
     res = autorizar_accion(repo, accion_id, por)
     if res["ok"]:
         cerrar(repo, f"ac:{accion_id}", "✅ Autorizado: sale en unos minutos.", enviar)
