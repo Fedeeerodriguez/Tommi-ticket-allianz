@@ -140,9 +140,8 @@ def procesar_correo(repo: Repositorio, correo: Correo, clf: Clasificacion, entid
         resultado["notion"] = {"asesor": notion.get("asesor_correo"), "daf": notion.get("daf_nombre"),
                                "cliente": notion.get("cliente_nombre"), "producto": notion.get("producto")}
 
-    # Buscar ticket existente por nº / póliza / cliente.
-    ticket = repo.buscar_ticket(entidades.get("nro_ticket"), entidades.get("poliza"),
-                                entidades.get("cliente_correo"))
+    # Ticket existente SOLO por n° de Allianz (póliza/cliente no eligen ticket: ver nodos.n_upsert_ticket).
+    ticket = repo.buscar_ticket(entidades.get("nro_ticket"), None, None) if entidades.get("nro_ticket") else None
 
     estado = EstadoTicket.ESCALADO_CECI if delicado else _ESTADO_POR_TIPO.get(clf.tipo, EstadoTicket.ABIERTO)
 

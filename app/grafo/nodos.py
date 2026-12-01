@@ -168,18 +168,15 @@ def n_upsert_ticket(estado: EstadoCorreo, repo: Repositorio) -> dict:
     hilo = {"gmail_thread_id": correo.hilo_id, "asunto_hilo": correo.asunto}
     # SLA (Fase C): vencimiento según el plazo de Allianz (o 72 h hábiles por default); cierre → None.
     vence_en = sla.vence_en_para(correo, clf)
+    # Regla (Fede, 01/12): un correo va al ticket con SU MISMO n° de Allianz, y listo. Póliza, cliente,
+    # asesor y centinela sirven para decidir a quién avisar, nunca para elegir el ticket (se pegaban
+    # correos de otros casos). Sin n° → ticket propio.
     ticket = repo.buscar_ticket(ent.get("nro_ticket"), None, None) if ent.get("nro_ticket") else None
-    if not ticket:
-        # Etapa 3: el acuse de un trámite que abrimos desde el panel ("[EXT] <nuestro asunto>").
+    if not ticket and ent.get("nro_ticket"):
+        # Etapa 3: el acuse de un trámite que abrimos desde el panel ("[EXT] <nuestro asunto>") trae el
+        # n° que le asignó Allianz: ese ticket todavía no tenía n° y lo recibe acá.
         ticket = enlazar_tramite(repo, _etapa(estado))
-    if not ticket:
-        # Por cliente solo si el correo lo manda el cliente: en un correo de Allianz la otra dirección suele
-        # ser el asesor (o una casilla nuestra), que tiene muchos casos abiertos a la vez.
-        cliente = None if es_correo_allianz(correo.remitente or "") else ent.get("cliente_correo")
-        ticket = repo.buscar_ticket(None, ent.get("poliza"), cliente)
-        # Con n° de ticket de Allianz, solo se une a un ticket con ese mismo n°: otro n° (o un ticket sin n°,
-        # que es otro caso de la misma póliza) es otro ticket. Si no, el n° nuevo quedaba con el título viejo.
-        if ticket and ent.get("nro_ticket") and ticket.get("nro_ticket") != ent["nro_ticket"]:
+        if ticket and ticket.get("nro_ticket") not in (None, "", ent["nro_ticket"]):
             ticket = None
     if ticket:
         ticket_id = ticket["id"]

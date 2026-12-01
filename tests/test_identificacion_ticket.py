@@ -85,3 +85,55 @@ def test_numero_nuevo_no_cae_en_un_ticket_sin_numero_de_la_misma_poliza(grafo, m
     assert _ticket(out) != viejo
     assert repo.obtener_ticket(viejo)["nro_ticket"] in (None, "")
     assert repo.obtener_ticket(_ticket(out))["nro_ticket"] == "2459506"
+
+
+# ---------------------------------------------------------------- 01/12: solo el n° de ticket elige el ticket
+CAMBIO_SVIP = ("Cambio de agente / Diana Prueba / SVIP 7341",
+               "Internal\n\nBuenas tardes estimado agente.\nTe informo que el cliente Diana Prueba con póliza Svip 7341, "
+               "ha solicitado cambio de agente.\nAgradeceré por favor tu Vo.Bo. a la presente.")
+
+
+def test_correo_sin_numero_no_se_une_por_la_poliza_que_da_notion(grafo, monkeypatch):
+    """Caso real 01/12: el correo va al Gmail del asesor; Notion devuelve por ese correo una póliza que es de
+    otro ticket. Antes se unía a ese ticket; ahora abre el suyo."""
+    from app.grafo import nodos
+    monkeypatch.setattr(config, "MOTOR_ETAPAS", True)
+    repo, g = grafo
+    otro = repo.crear_ticket({"poliza": "VIPP-96269", "estado": "abierto", "asunto_hilo": "Cambio de agente | Otra clienta"})
+    monkeypatch.setattr(nodos, "enriquecer", lambda ent: {"found": True, "poliza": "VIPP-96269"})
+    out = g.invoke({"correo": correo("m1", *CAMBIO_SVIP, remitente=EJECUTIVA, para=(ASESOR,), cc=(INTEGRACIONES,)),
+                    "despachar": False})
+    assert _ticket(out) and _ticket(out) != otro
+    assert [c["asunto"] for c in repo.listar_correos(otro)] == []
+
+
+@pytest.mark.parametrize("remitente", [EJECUTIVA, ASESOR])
+def test_correo_sin_numero_con_la_misma_poliza_abre_su_ticket(grafo, monkeypatch, remitente):
+    monkeypatch.setattr(config, "MOTOR_ETAPAS", False)
+    repo, g = grafo
+    tk = _ticket(g.invoke({"correo": correo("m1", "[Allianz México Ticket-2681398] Sistema escribió un mensaje",
+                                            "Recibimos su solicitud de la póliza PLU3-348565."), "despachar": False}))
+    assert repo.obtener_ticket(tk)["poliza"] == "PLU3-348565"
+    out = g.invoke({"correo": correo("m2", "RE: Cambio de agente / Cliente / PLU3-348565",
+                                     "Hola, seguimos con el proceso de la póliza PLU3-348565.", remitente=remitente),
+                    "despachar": False})
+    if _ticket(out):
+        assert _ticket(out) != tk
+
+
+def test_correo_con_el_mismo_numero_si_se_une(grafo, monkeypatch):
+    monkeypatch.setattr(config, "MOTOR_ETAPAS", False)
+    repo, g = grafo
+    tk = _ticket(g.invoke({"correo": correo("m1", *ACUSE), "despachar": False}))
+    out = g.invoke({"correo": correo("m2", "RE: [Allianz México Ticket-2681398] Sistema escribió un mensaje",
+                                     "Se confirma de recibido, continuamos con el proceso.", remitente=EJECUTIVA),
+                    "despachar": False})
+    assert _ticket(out) == tk
+
+
+def test_poliza_indicada_no_es_una_poliza():
+    ent = extraer(correo("m1", "Cambio de agente", "Te informo que el cliente con la póliza indicada solicitó cambio.",
+                         remitente=EJECUTIVA))
+    assert ent.get("poliza") is None
+    ent = extraer(correo("m2", "Cambio de agente", "Cliente con póliza PLU3-348565 solicitó cambio.", remitente=EJECUTIVA))
+    assert ent.get("poliza") == "PLU3-348565"
