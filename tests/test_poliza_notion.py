@@ -39,3 +39,29 @@ def test_solicitud_distinta_no_trae_la_poliza(fila):
 def test_sin_notion_no_rompe(monkeypatch):
     monkeypatch.setattr(notion, "_buscar", lambda ent: {})
     assert notion.enriquecer({"cliente_correo": "x@gmail.com"}) == {}
+
+
+# --- póliza escrita con espacios o barra en el asunto (01/12) ---
+from app.extraccion.entidades import extraer as _extraer_ent
+from app.models import Correo as _Correo
+
+
+def _ent(asunto, cuerpo=""):
+    return _extraer_ent(_Correo(message_id="<x@y>", remitente="a@allianz.com.mx", remitente_dominio="allianz.com.mx",
+                                para=["integraciones@babilonia.ai"], cc=[], asunto=asunto,
+                                cuerpo_texto=cuerpo))
+
+
+@pytest.mark.parametrize("asunto,poliza", [
+    ("Cambio de agente / SVIP - 1234 / Diana Perez", "SVIP-1234"),
+    ("Cambio de agente / MANUEL PEREZ / SVIP 5678", "SVIP-5678"),
+    ("RE: Re: Aclaracion de pagos / Virginia Perez / PLU3 / 412364", "PLU3-412364"),
+    ("Póliza PLU3-412364 y PLU3 / 999999", "PLU3-412364"),          # la forma clásica sigue ganando
+])
+def test_poliza_separada_en_el_asunto(asunto, poliza):
+    assert _ent(asunto)["poliza"] == poliza
+
+
+@pytest.mark.parametrize("asunto", ["Domicilio CP 12345", "GMMI 2026 renovación", "Folio 123456"])
+def test_no_toma_cualquier_sigla_con_numero(asunto):
+    assert not _ent(asunto).get("poliza")

@@ -18,6 +18,10 @@ _RE_TICKET = re.compile(
 # El token tiene que tener al menos un dígito: si no, "la póliza indicada" daba póliza "indicada".
 _RE_POLIZA_KW = re.compile(r"\bp[oó]liza\s*[:#nº]*\s*((?=[A-Z\-]*\d)[A-Z0-9][A-Z0-9\-]{4,})\b", re.I)
 _RE_POLIZA_PAT = re.compile(r"\b([A-Z]{2,5}\d?-\d{4,7})\b")
+# Allianz también la escribe separada en el asunto: "PLU3 / 412364", "SVIP - 1234", "SVIP 1234" (01/12: 3 de 4
+# tickets nuevos quedaron sin póliza). Solo con prefijos de póliza conocidos, para no tomar un "CP 12345".
+_PREFIJOS_POLIZA = ("PLU3", "SVIP", "VIPP", "OP3", "AUIN")
+_RE_POLIZA_SEP = re.compile(r"\b(" + "|".join(_PREFIJOS_POLIZA) + r")\s*[-/]?\s*(\d{4,7})\b")
 
 
 def _es_allianz(direccion: str) -> bool:
@@ -46,6 +50,8 @@ def extraer(correo: Correo, clf: Clasificacion | None = None) -> dict:
         m = _RE_POLIZA_KW.search(texto) or _RE_POLIZA_PAT.search(texto)
         if m:
             ent["poliza"] = m.group(1)
+        elif m := _RE_POLIZA_SEP.search(texto):
+            ent["poliza"] = f"{m.group(1)}-{m.group(2)}"   # el formato de Notion (PLU3-412364)
 
     # Cliente: la dirección que NO es Allianz ni Babilonia (entre remitente/para/cc).
     candidatas = [correo.remitente, *correo.para, *correo.cc]
