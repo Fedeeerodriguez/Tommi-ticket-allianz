@@ -102,7 +102,36 @@ def _extraer_emision(page: dict) -> dict:
     }
 
 
+def _misma_solicitud(a, b) -> bool:
+    da, db = ("".join(ch for ch in str(x or "") if ch.isdigit()) for x in (a, b))
+    return bool(da) and da == db
+
+
 def enriquecer(entidades: dict) -> dict:
+    """Cruce con Notion, pero la PÓLIZA sale solo del correo (Fede, 01/12).
+
+    Buscando por correo, Notion devuelve *una* póliza de esa persona, no la de este correo: un Gmail que
+    recibe los correos de Allianz de otros casos y además tiene su propia póliza (VIPP-96269) se la ponía a
+    todos. Solo se acepta la póliza de Notion si es la misma que trae el correo (Notion la deja con su
+    formato) o si el cruce fue por el mismo n° de solicitud del correo (los avisos de emisión)."""
+    datos = _buscar(entidades)
+    if datos.get("poliza"):
+        de_poliza = entidades.get("poliza") and _misma_poliza(entidades["poliza"], datos["poliza"])
+        de_solicitud = (entidades.get("nro_solicitud") not in (None, "")
+                        and _misma_solicitud(entidades["nro_solicitud"], datos.get("nro_solicitud")))
+        if not (de_poliza or de_solicitud):
+            log.info("Notion: descarto la póliza %s (el cruce fue por correo, no es la de este correo)",
+                     datos["poliza"])
+            datos = {**datos, "poliza": None}
+    return datos
+
+
+def _misma_poliza(a, b) -> bool:
+    from app.rieles.notion import misma_poliza
+    return misma_poliza(a, b)
+
+
+def _buscar(entidades: dict) -> dict:
     """Cruza la base Emisiones por póliza (preferido) → nº de solicitud → correo del cliente.
 
     Usa los **rieles de Notion** (Fase F): autodescubren la base y mapean los campos por nombre

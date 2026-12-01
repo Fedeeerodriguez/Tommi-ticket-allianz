@@ -131,7 +131,7 @@ def procesar_correo(repo: Repositorio, correo: Correo, clf: Clasificacion, entid
     delicado = es_delicado(correo)
 
     # Cruce con Notion (M6): resuelve asesor/DAF/cliente por póliza o correo del cliente.
-    # Notion es fuente de verdad para póliza/cliente → completa lo que la extracción no vio.
+    # Notion completa los datos del cliente; la póliza solo si es la del correo (ver enriquecer).
     notion = enriquecer(entidades)
     for k in ("poliza", "cliente_correo", "cliente_nombre"):
         if notion.get(k):
