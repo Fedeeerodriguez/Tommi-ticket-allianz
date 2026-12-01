@@ -104,6 +104,8 @@ x-common-env: &common-env
   TELEGRAM_APROBACIONES: ${TELEGRAM_APROBACIONES:-false}
   TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
   TELEGRAM_CECI_CHAT_ID: ${TELEGRAM_CECI_CHAT_ID:-}
+  TELEGRAM_ALERTAS_CHAT_ID: ${TELEGRAM_ALERTAS_CHAT_ID:-}
+  INTAKE_ALERTA_MIN: ${INTAKE_ALERTA_MIN:-30}
   # --- Motor ---
   DRY_RUN: ${DRY_RUN:-true}
   # Con DRY_RUN=false, qué procesos salen de verdad al arrancar (tickets,cobranza). Después se
