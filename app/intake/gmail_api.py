@@ -99,6 +99,9 @@ class LectorGmail:
         self.limite = limite
         self.pausa_ms = pausa_ms
         self.ya_procesados = ya_procesados  # origenes ('gmail:<id>') → los que ya están en la base
+        # Cómo terminó el último leer(): 'ok' solo si se pudo mirar la casilla. El vigía del scheduler avisa si
+        # pasa mucho sin un 'ok' (sin credenciales, Gmail pidiendo esperar o la lista fallando cuentan como no).
+        self.estado = "sin_leer"
 
     def _listar(self, service, labels) -> Optional[list[dict]]:
         """Ids de la ventana (`query`), siguiendo `nextPageToken` hasta `max_paginas` páginas de 100.
@@ -132,15 +135,19 @@ class LectorGmail:
         service = construir_servicio(self.buzon)
         if service is None:
             log.warning("Gmail API (%s) sin credenciales/token; no se leyó nada", self.buzon)
+            self.estado = "sin_credenciales"
             return
         if time.time() < _pausa_hasta:
             log.info("Gmail pidió esperar hasta %s UTC; no se lee en este ciclo",
                      datetime.fromtimestamp(_pausa_hasta, timezone.utc).strftime("%H:%M:%S"))
+            self.estado = "pausa_gmail"
             return
         labels = [self.carpeta] if self.carpeta else None
         metas = self._listar(service, labels)
         if metas is None:
+            self.estado = "error_lista"
             return
+        self.estado = "ok"
         if self.ya_procesados and metas:
             vistos = _VISTOS.get(self.buzon, {})
             metas = [m for m in metas if m["id"] not in vistos]
