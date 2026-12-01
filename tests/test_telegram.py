@@ -125,7 +125,19 @@ def test_descartar(repo, bot):
     bot.updates = [boton(1, f"de:{ap['id']}:1")]
     r = telegram.procesar_updates(repo, bot)
     assert r["plan"] == [] and repo.obtener_aprobacion(ap["id"])["estado"] == "descartada"
-    assert bot.de("sendMessage")[-1]["text"].startswith("🗑 Descartada")
+    assert bot.de("sendMessage")[-1]["text"].startswith("🚫 No enviada")
+
+
+def test_la_guia_trae_el_boton_no_enviar(repo, bot):
+    # Fede, 01/12: además de Autorizar/Modificar, "No enviar" cuando no hace falta mandar nada.
+    tk, ap = preparar(repo, bot)
+    msg = bot.de("sendMessage")[0]
+    assert msg["reply_markup"]["inline_keyboard"][1] == [{"text": "🚫 No enviar", "callback_data": f"de:{ap['id']}:1"}]
+    assert "toca No enviar" in msg["text"]
+    bot.updates = [boton(1, f"de:{ap['id']}:1")]
+    telegram.procesar_updates(repo, bot)
+    assert repo.obtener_aprobacion(ap["id"])["estado"] == "descartada"
+    assert bot.de("editMessageReplyMarkup")[-1]["reply_markup"] == {"inline_keyboard": []}
 
 
 def test_otro_chat_no_puede_aprobar(repo, bot):

@@ -117,6 +117,28 @@ def test_modificar_el_correo_sale_con_el_texto_de_ceci(repo, bot):
     assert json.loads(a["resultado"])["modificado"] is True
 
 
+def test_no_enviar_el_correo_retenido(repo, bot):
+    # Fede, 01/12: "No enviar" cuando no hace falta mandarlo → no sale y no vuelve a aparecer.
+    tk, aid = _escalacion(repo)
+    telegram.enviar_acciones(repo, bot)
+    msg = bot.de("sendMessage")[0]
+    assert msg["reply_markup"]["inline_keyboard"][1] == [{"text": "🚫 No enviar", "callback_data": f"an:{aid}"}]
+    assert "toca No enviar" in msg["text"]
+    bot.updates = [boton(1, f"an:{aid}")]
+    r = telegram.procesar_updates(repo, bot)
+    assert r["plan"] == []
+    a = next(x for x in repo.listar_acciones(tk) if x["id"] == aid)
+    assert a["estado"] == "rechazada" and json.loads(a["resultado"])["rechazado_por"] == "telegram:ceci"
+    assert bot.de("editMessageReplyMarkup")[-1]["reply_markup"] == {"inline_keyboard": []}
+    assert bot.de("sendMessage")[-1]["text"].startswith("🚫 No enviado")
+    assert telegram.enviar_acciones(repo, bot) == 0
+    # un Autorizar tardío (otro chat, o doble toque) ya no lo manda
+    bot.updates = [boton(2, f"aa:{aid}")]
+    telegram.procesar_updates(repo, bot)
+    assert bot.de("answerCallbackQuery")[-1]["text"] == "Eso ya no está esperando aprobación."
+    assert next(x for x in repo.listar_acciones(tk) if x["id"] == aid)["estado"] == "rechazada"
+
+
 def test_si_el_correo_ya_no_espera_aprobacion_avisa(repo, bot):
     tk, aid = _escalacion(repo)
     telegram.enviar_acciones(repo, bot)
