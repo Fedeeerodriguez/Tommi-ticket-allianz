@@ -141,7 +141,7 @@ def n_cobranza(estado: EstadoCorreo, repo: Repositorio) -> dict:
 def n_enriquecer(estado: EstadoCorreo, repo: Repositorio) -> dict:
     """Cruce con Notion (asesor/DAF/cliente por póliza o correo) + marca de delicado."""
     ent = dict(estado.get("entidades", {}))
-    notion = enriquecer(ent)
+    notion = enriquecer(ent)   # su póliza solo viene si es la del correo (ver enriquecer)
     for k in ("poliza", "cliente_correo", "cliente_nombre"):
         if notion.get(k):
             ent[k] = notion[k]
