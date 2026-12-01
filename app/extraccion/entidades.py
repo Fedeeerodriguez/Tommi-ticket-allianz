@@ -15,7 +15,8 @@ _RE_TICKET = re.compile(
     re.I,
 )
 # Póliza: token alfanumérico con guion tipo PLU3-412364, o "póliza <token>".
-_RE_POLIZA_KW = re.compile(r"\bp[oó]liza\s*[:#nº]*\s*([A-Z0-9][A-Z0-9\-]{4,})\b", re.I)
+# El token tiene que tener al menos un dígito: si no, "la póliza indicada" daba póliza "indicada".
+_RE_POLIZA_KW = re.compile(r"\bp[oó]liza\s*[:#nº]*\s*((?=[A-Z\-]*\d)[A-Z0-9][A-Z0-9\-]{4,})\b", re.I)
 _RE_POLIZA_PAT = re.compile(r"\b([A-Z]{2,5}\d?-\d{4,7})\b")
 
 
