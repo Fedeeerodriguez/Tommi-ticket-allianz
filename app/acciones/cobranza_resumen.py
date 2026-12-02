@@ -12,6 +12,7 @@ sábado 14/11. Lo acordado con Yans y Ceci (17/11/2026):
       · a Ceci, UN WhatsApp con las pólizas sin asesor (no están en Notion o no tienen asesor), para asignarlas.
   - Martes y jueves a COBRANZA_ASESOR_HORA_MX (`armar_resumen_asesores`), con lo acumulado desde el último:
       · a cada asesor, UN correo con el detalle de SUS clientes (mismo Excel) y UN WhatsApp con la cantidad.
+  - Un rechazo cuya aportación Allianz cobró después (aviso "APROBADA" / "COBRANZA EXITOSA") no sale.
   - Las pólizas que Yans ya marcó en la tabla de Cobranzas de Notion ("Pago hecho" = aplicado) no salen.
   - Al cliente no se le escribe: lo contacta cobranza por su WATI.
 
@@ -76,11 +77,31 @@ def _payload(a: dict) -> dict:
     return json.loads(p) if isinstance(p, str) else (p or {})
 
 
+def avisos_de(repo: Repositorio, ticket_id: int) -> list[dict]:
+    return [a for a in repo.listar_acciones(ticket_id=ticket_id) if a.get("tipo_accion") == TIPO]
+
+
+def sin_cobradas(acciones: list[dict]) -> list[dict]:
+    """Los rechazos que siguen sin pagar: saca los avisos de cobro exitoso y los rechazos ANTERIORES de esa misma
+    póliza y aportación. Un rechazo de otra aportación, o posterior al cobro, queda."""
+    from app.acciones.cobranza import cobrado
+    cobros, quedan = set(), []
+    for a in sorted(acciones, key=lambda x: -x["id"]):   # de la más nueva a la más vieja
+        p = _payload(a)
+        d = p.get("detalle") or {}
+        clave = (p.get("poliza"), d.get("aportacion"))
+        if cobrado(d):
+            if all(clave):
+                cobros.add(clave)
+        elif clave not in cobros:
+            quedan.append(a)
+    return quedan[::-1]
+
+
 def primer_intento_de(repo: Repositorio, ticket_id: int) -> Optional[str]:
     """La fecha (ISO) del primer cargo rechazado ya guardado en ese ticket de cobranza, de resúmenes anteriores
-    incluidos: es desde cuándo cuenta el atraso cuando Allianz reintenta."""
-    return _mas_vieja(*(_payload(a).get("primer_intento") for a in repo.listar_acciones(ticket_id=ticket_id)
-                        if a.get("tipo_accion") == TIPO))
+    incluidos: es desde cuándo cuenta el atraso cuando Allianz reintenta. Lo que ya se cobró no cuenta."""
+    return _mas_vieja(*(_payload(a).get("primer_intento") for a in sin_cobradas(avisos_de(repo, ticket_id))))
 
 
 def activo() -> bool:
@@ -99,6 +120,13 @@ def guardar_aviso(repo: Repositorio, ticket_id: int, d: dict, cliente: str, plan
                "asesor_numero": str(datos["telefono_asesor"]) if datos.get("telefono_asesor") else None,
                "asesor_correo": datos.get("asesor_correo"), "asesor_nombre": datos.get("asesor_nombre")}
     return repo.crear_accion(ticket_id, TIPO, "resumen", payload, estado=EN_RESUMEN)
+
+
+def guardar_cobro(repo: Repositorio, ticket_id: int, d: dict, correo_id: Optional[int]) -> int:
+    """Cobro exitoso de una póliza que ya tenía ticket de cobranza: no se informa, saca su rechazo del resumen."""
+    return repo.crear_accion(ticket_id, TIPO, "resumen", {
+        "rol": "resumen", "etapa": "cargo_cobrado", "poliza": d["poliza"], "producto": d["producto"], "detalle": d,
+        "correo_id": correo_id}, estado=EN_RESUMEN)
 
 
 def _por_poliza(acciones: list[dict]) -> list[dict]:
@@ -332,7 +360,13 @@ def armar_resumen(repo: Repositorio, ahora: Optional[datetime] = None, emisor=No
     pendientes = repo.listar_acciones(estado=EN_RESUMEN)
     if not pendientes:
         return {"polizas": 0, "asesores": 0, "motivo": "nada acumulado"}
-    todas = ordenar(_por_poliza(pendientes), ahora.astimezone(MEXICO).date())
+    vigentes = sin_cobradas(pendientes)
+    marca = {"resumen": ahora.isoformat(timespec="seconds")}
+    if not vigentes:   # solo cobros que pasaron: no hay nada que informar
+        for a in pendientes:
+            repo.actualizar_accion(a["id"], RESUMIDA, marca)
+        return {"polizas": 0, "asesores": 0, "cobrados": len(pendientes), "motivo": "todo cobrado"}
+    todas = ordenar(_por_poliza(vigentes), ahora.astimezone(MEXICO).date())
     filas, ya_pagadas = quitar_pagadas(todas, pagadas)
     grupos, sin_asesor = agrupar(filas)
 
@@ -358,10 +392,10 @@ def armar_resumen(repo: Repositorio, ahora: Optional[datetime] = None, emisor=No
     repo.guardar_valor(CLAVE_PREVIA, json.dumps({"en": ahora.isoformat(timespec="seconds"), **correo},
                                                  ensure_ascii=False))
 
-    for f in todas:
-        for aid in f["acciones"]:
-            repo.actualizar_accion(aid, RESUMIDA, {"resumen": ahora.isoformat(timespec="seconds")})
-    salida = {"polizas": len(filas), "avisos": len(pendientes), "asesores": len(grupos), "pagadas": len(ya_pagadas),
+    for a in pendientes:
+        repo.actualizar_accion(a["id"], RESUMIDA, marca)
+    salida = {"polizas": len(filas), "avisos": len(vigentes), "cobrados": len(pendientes) - len(vigentes),
+              "asesores": len(grupos), "pagadas": len(ya_pagadas),
               "sin_asesor": len(sin_asesor), "whatsapp_encolados": len(encoladas), "correo_equipo": correo["enviado"]}
     log.info("cobranza_resumen: %s", salida)
     return salida
@@ -384,7 +418,8 @@ def armar_resumen_asesores(repo: Repositorio, ahora: Optional[datetime] = None, 
     desde = _desde_ultimo(repo, ahora)
     avisos = [a for est in (EN_RESUMEN, RESUMIDA) for a in repo.listar_acciones(estado=est)
               if a.get("tipo_accion") == TIPO and (_parse_ts(a.get("created_at")) or ahora) > desde]
-    filas, ya_pagadas = quitar_pagadas(ordenar(_por_poliza(avisos), ahora.astimezone(MEXICO).date()), pagadas)
+    todas = ordenar(_por_poliza(sin_cobradas(avisos)), ahora.astimezone(MEXICO).date())
+    filas, ya_pagadas = quitar_pagadas(todas, pagadas)
     grupos, _ = agrupar(filas)
     real = interruptor.es_real(repo, "cobranza")
     hoy = ahora.astimezone(MEXICO).strftime("%d/%m")

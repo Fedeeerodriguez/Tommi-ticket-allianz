@@ -89,7 +89,7 @@ def test_al_llegar_no_sale_nada_y_los_reintentos_van_al_mismo_ticket(repo):
 def test_diario_correo_con_excel_a_yans_y_whatsapp_a_ceci_con_los_sin_asesor(repo):
     _llegan(repo)
     res = cr.armar_resumen(repo, ahora=HOY, emisor=_Emisor(), pagadas=NINGUNA)
-    assert res == {"polizas": 4, "avisos": 5, "asesores": 2, "pagadas": 0, "sin_asesor": 1,
+    assert res == {"polizas": 4, "avisos": 5, "cobrados": 0, "asesores": 2, "pagadas": 0, "sin_asesor": 1,
                    "whatsapp_encolados": 1, "correo_equipo": False}   # sandbox: el correo queda en vista previa
     # Al asesor no le sale nada en el diario (va martes y jueves); a Ceci, solo lo sin asesor.
     pays = _sugeridas(repo)
@@ -290,3 +290,64 @@ def test_api_muestra_lo_acumulado(repo, monkeypatch):
     r = TestClient(api.app).get("/api/tickets-allianz/cobranza/resumen").json()
     assert r["modo"] == "resumen" and r["acumulado"] == {"avisos": 5, "polizas": 4, "asesores": 2, "sin_asesor": 1}
     assert "Bruno Dos: 1" in r["vista_previa"] and r["ultimo"] is None
+
+
+# ─────────────── cobros que sí pasaron (02/12: 7 de cada 10 avisos se informaban como rechazo) ───────────────
+def _cobro(grafo, n, poliza, aportacion="1"):
+    from test_cobranza import CUERPO_OK
+    return _aviso(grafo, n, poliza, CUERPO_OK.replace("aportación número 1", f"aportación número {aportacion}"))
+
+
+def test_rechazo_que_despues_se_cobra_no_sale_en_el_diario(repo):
+    g = construir_grafo(repo)
+    _aviso(g, 1, "PLU3-437821")
+    _aviso(g, 2, "PLU3-500001")
+    out = _cobro(g, 3, "PLU3-437821")
+    assert repo.obtener_ticket(out["ticket_id"])["etapa"] == "cargo_cobrado"
+    r = cr.armar_resumen(repo, ahora=HOY, emisor=_Emisor(), pagadas=NINGUNA)
+    assert (r["polizas"], r["cobrados"]) == (1, 2)
+    assert "1 póliza con cargo rechazado" in json.loads(repo.leer_valor(cr.CLAVE_PREVIA))["asunto"]
+    assert repo.listar_acciones(estado=cr.EN_RESUMEN) == []
+
+
+def test_se_cobra_otra_aportacion_el_rechazo_queda(repo):
+    g = construir_grafo(repo)
+    _aviso(g, 1, "PLU3-437821")
+    out = _cobro(g, 2, "PLU3-437821", aportacion="2")
+    assert repo.obtener_ticket(out["ticket_id"])["etapa"] == "cargo_rechazado"
+    assert cr.armar_resumen(repo, ahora=HOY, emisor=_Emisor(), pagadas=NINGUNA)["polizas"] == 1
+
+
+def test_un_rechazo_nuevo_despues_del_cobro_cuenta_desde_su_fecha(repo):
+    from test_cobranza import CUERPO
+    g = construir_grafo(repo)
+    _aviso(g, 1, "PLU3-437821")
+    _cobro(g, 2, "PLU3-437821")
+    out = _aviso(g, 3, "PLU3-437821", CUERPO.replace("26 de octubre", "9 de noviembre").replace("número 1", "número 2"))
+    assert repo.obtener_ticket(out["ticket_id"])["etapa"] == "cargo_rechazado"
+    vig = cr.sin_cobradas(repo.listar_acciones(estado=cr.EN_RESUMEN))
+    assert [json.loads(a["payload"])["primer_intento"] for a in vig] == ["2026-11-09"]   # no desde el 26/10
+
+
+def test_al_asesor_no_le_llega_lo_que_ya_se_cobro_aunque_el_diario_ya_haya_salido(repo):
+    g = construir_grafo(repo)
+    _aviso(g, 1, "PLU3-437821")
+    cr.armar_resumen(repo, ahora=HOY, emisor=_Emisor(), pagadas=NINGUNA)
+    antes = repo.leer_valor(cr.CLAVE_PREVIA)
+    _cobro(g, 2, "PLU3-437821")
+    ayer = datetime.now(timezone.utc) - timedelta(days=1)
+    repo.guardar_valor(cr.CLAVE_ASESORES, ayer.isoformat())
+    assert cr.armar_resumen_asesores(repo, emisor=_Emisor(), pagadas=NINGUNA)["polizas"] == 0
+    # Un día con solo cobros exitosos no arma un resumen vacío ni pisa el último.
+    assert cr.armar_resumen(repo, ahora=HOY, emisor=_Emisor(), pagadas=NINGUNA)["motivo"] == "todo cobrado"
+    assert repo.leer_valor(cr.CLAVE_PREVIA) == antes and repo.listar_acciones(estado=cr.EN_RESUMEN) == []
+
+
+def test_los_cobros_ya_guardados_como_rechazo_tampoco_salen(repo):
+    """Los avisos de antes de este arreglo quedaron guardados como rechazo, con el motivo 'Cobranza exitosa'."""
+    _aviso(construir_grafo(repo), 1, "PLU3-437821")
+    tid = repo.listar_tickets(cobranza=True)[0]["id"]
+    for pol in ("PLU3-500001", "PLU3-600001"):
+        cr.guardar_aviso(repo, tid, {"poliza": pol, "producto": "PLU3", "aportacion": "4",
+                                     "motivo": "Cobranza exitosa"}, "X", "OptiMaxx Plus", {}, [], None)
+    assert cr.armar_resumen(repo, ahora=HOY, emisor=_Emisor(), pagadas=NINGUNA)["polizas"] == 1

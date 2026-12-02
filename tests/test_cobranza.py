@@ -131,3 +131,39 @@ def test_la_cobranza_vieja_ya_no_se_muestra():
     assert cobranza_reciente({"proceso": "cobranza", "created_at": hace(3)})
     assert not cobranza_reciente({"proceso": "cobranza", "created_at": hace(20)})
     assert not cobranza_reciente({"proceso": "largo", "created_at": hace(1)})
+
+
+# El aviso de un cobro que SÍ pasó: mismo asunto, otro texto (correos reales de noviembre, datos de prueba).
+CUERPO_OK = """Ref.: Estatus cobranza póliza PLU3 / 437821
+
+Apreciable Luisa Prueba Soto:
+
+Asimismo le informamos que, con base en sus instrucciones, el pasado 04 de noviembre de 2026 se realizó un intento
+de cobro a la cuenta bancaria que amablemente nos proporcionó. Dicho intento de cobro fue por la cantidad de
+$2,000.00 pesos correspondientes a la aportación número 1 del Periodo Inicial de su plan OptiMaxx plus 3.0.
+
+Como respuesta al intento de cobro, el banco nos notificó "COBRANZA EXITOSA".
+
+Le agradecemos de antemano su atención."""
+
+
+@pytest.mark.parametrize("motivo,ok", [
+    ("COBRANZA EXITOSA", True), ("APROBADA", True), ("Aprobada.", True),
+    ("FONDOS INSUFICIENTES", False), ("NO APROBADA", False), ("Transaccion declinada por el emisor", False),
+    ("Rejected - deny (rechazó negar). please call card issuer", False), ("CUENTA BLOQUEADA", False)])
+def test_distingue_el_cobro_que_paso_del_rechazado(motivo, ok):
+    assert cobranza.cobrado(cobranza.detectar(ASUNTO, CUERPO_OK.replace("COBRANZA EXITOSA", motivo))) is ok
+
+
+def test_sin_respuesta_del_banco_se_trata_como_rechazo():
+    assert not cobranza.cobrado(cobranza.detectar(ASUNTO, "otro texto")) and not cobranza.cobrado(None)
+
+
+@pytest.mark.parametrize("modo", ["aviso", "resumen"])
+def test_cobro_exitoso_no_crea_ticket_ni_avisa(repo, monkeypatch, modo):
+    monkeypatch.setattr(config, "COBRANZA_MODO", modo)
+    c = correo()
+    c.cuerpo_texto = CUERPO_OK
+    out = construir_grafo(repo).invoke({"correo": c, "despachar": False})
+    assert "cobranza" in out["ruta"] and not out["acciones"] and out["ticket_id"] is None
+    assert repo.listar_tickets() == [] and repo.listar_acciones() == []
