@@ -130,6 +130,9 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
             _persistir(repo, ticket_id, plan)
             try:
                 repo.actualizar_ticket(ticket_id, estado="resuelto")
+                for a in repo.listar_acciones(ticket_id=ticket_id, estado="pendiente_ceci"):
+                    if a.get("tipo_accion") == "enviar_a_allianz":   # ya no hace falta que Ceci lo apruebe
+                        repo.actualizar_accion(a["id"], "omitida", {"motivo": "Allianz ya resolvió el ticket"})
                 repo.agregar_evento(ticket_id, None, "cierre_auto",
                                     "Allianz confirmó la resolución → ticket cerrado automáticamente.")
             except Exception:  # noqa: BLE001

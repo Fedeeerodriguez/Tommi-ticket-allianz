@@ -137,7 +137,11 @@ def _json(v) -> dict:
 
 def _borrador(a: dict) -> Optional[str]:
     pay, res = _json(a.get("payload")), _json(a.get("resultado"))
-    return a.get("borrador_editado") or pay.get("cuerpo") or pay.get("mensaje") or res.get("cuerpo")
+    # En los correos a Allianz `mensaje` es una nota interna: primero lo que va a salir (o salió).
+    correo = (res.get("borrador") or {}).get("cuerpo") or pay.get("cuerpo")
+    if a.get("canal") == "email":
+        correo = correo or res.get("cuerpo")
+    return a.get("borrador_editado") or correo or pay.get("mensaje") or res.get("cuerpo")
 
 
 @app.get("/api/health")

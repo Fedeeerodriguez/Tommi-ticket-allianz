@@ -9,8 +9,8 @@ Estados que deja en `acciones.estado`:
   - simulada    → DRY_RUN / sin credenciales: se compuso pero no se mandó (queda el correo en `resultado`).
   - fallida     → intento de envío con error (queda el error en `resultado`).
   - bloqueada   → guardarraíl: falta el Directorio Allianz o el destinatario.
-  - pendiente_ceci → guardarraíl crítico (Fase E): se compuso el BORRADOR pero es una acción
-                     crítica → espera el visto bueno de Ceci (queda el borrador en `resultado`).
+  - pendiente_ceci → se compuso el BORRADOR pero espera el visto bueno de Ceci (queda en `resultado`):
+                     todo correo a Allianz (Fede, 02/12) y lo crítico al cliente (Fase E).
   - pendiente_wati → canal WhatsApp (WATI): lo envía la integración de WATI, no este despachador.
   - omitida     → canal interno (Ceci/panel): no requiere envío externo.
   - diferida    → tiene `programada_para` en el futuro: todavía no toca.
@@ -97,9 +97,9 @@ def _cuerpo_allianz(ticket: dict, pay: dict) -> str:
 
 def _guardar_si_critico(repo: Repositorio, accion: dict, ticket: dict, pay: dict,
                         borrador: dict) -> Optional[str]:
-    """Fase E: si la acción es crítica y el ticket NO está autorizado, retiene el borrador para
-    el visto bueno de Ceci y devuelve 'pendiente_ceci'. Si no es crítica o Ceci ya autorizó,
-    devuelve None (sigue el envío normal)."""
+    """Retiene el borrador para el visto bueno de Ceci y devuelve 'pendiente_ceci', o None si puede salir.
+    Todo correo a Allianz se aprueba de a uno (Fede, 02/12): no alcanza con que el ticket esté autorizado.
+    Lo que va al cliente se retiene solo si es crítico y el ticket no está autorizado (Fase E)."""
     # Trámite abierto por Ceci desde el panel: ella misma lo armó y lo revisó → no se retiene.
     if accion.get("tipo_accion") == "abrir_tramite":
         return None
@@ -113,8 +113,7 @@ def _guardar_si_critico(repo: Repositorio, accion: dict, ticket: dict, pay: dict
             res = {}
     if (res or {}).get("aprobado_por"):
         return None
-    # Escalación a Allianz (Etapa 1): se aprueba de a UNA acción (no alcanza con el ticket autorizado).
-    if pay.get("requiere_visto_bueno"):
+    if borrador.get("canal") == "email" or pay.get("requiere_visto_bueno"):
         retener_para_ceci(repo, accion, ticket, borrador)
         return "pendiente_ceci"
     if not es_accion_critica(ticket, pay):
@@ -301,8 +300,7 @@ def _despachar_una(repo: Repositorio, accion: dict, emisor: Emisor, ahora: datet
         # Cuerpo: si el ORQUESTADOR (LLM) ya lo redactó (asertivo), lo usamos; si no, plantilla.
         # Lo que Ceci editó en el panel tiene prioridad sobre el borrador original.
         cuerpo = accion.get("borrador_editado") or pay.get("cuerpo") or _cuerpo_allianz(ticket, pay)
-        # Guardarraíl 2 crítico (Fase E): si es delicado/crítico y Ceci no lo autorizó, se
-        # compone el borrador pero NO se manda: espera el visto bueno de Ceci.
+        # Guardarraíl 2: se compone el borrador pero NO se manda hasta que Ceci apruebe este correo.
         cc = [c for c in (pay.get("cc") or []) if c] or None
         hold = _guardar_si_critico(repo, accion, ticket, pay,
                                    {"destino": destino, "asunto": asunto, "cuerpo": cuerpo,
