@@ -171,6 +171,16 @@ def sin_encabezado(texto: str) -> str:
     return t[:1].upper() + t[1:] if t else t
 
 
+def params_del_ticket(ticket: dict) -> dict:
+    """Los avisos del motor viejo no traen `params`: salen del ticket (las mismas variables de las plantillas)."""
+    from app.acciones.mensajes_etapa import contexto
+    ctx = contexto(ticket, {})
+    tramite = next((v for v in (ctx["asunto"], ctx["producto"], ticket.get("asunto_hilo"))
+                    if v not in (None, "", "—")), "")
+    return {"ticket": ctx["tk"], "cliente": ctx["cliente"], "nombre": ctx["nombre"], "tramite": tramite[:120],
+            "mensaje_entero": True}
+
+
 def plantilla_etapas(pay: dict) -> tuple[str, dict]:
     """Avisos del motor por etapa → (plantilla WATI, variables por nombre). Una plantilla por
     destinatario: equipo (asesor/Ceci), cliente, y la guía de aportación."""
@@ -192,9 +202,11 @@ def plantilla_etapas(pay: dict) -> tuple[str, dict]:
         return config.WATI_PLANTILLA_AVISO_CLIENTE, {
             "nombre": una_linea(p.get("nombre") or "de nuevo"),
             "mensaje": una_linea(sin_saludo(pay.get("mensaje", "")))}
+    # En el motor viejo el encabezado es parte del mensaje ("Ticket 123 VENCIÓ: responder…"): no se recorta.
+    mensaje = pay.get("mensaje", "")
     return config.WATI_PLANTILLA_AVISO_EQUIPO, {
         "ticket": una_linea(p.get("ticket")), "cliente": una_linea(p.get("cliente")),
-        "tramite": una_linea(p.get("tramite")), "mensaje": una_linea(sin_encabezado(pay.get("mensaje", "")))}
+        "tramite": una_linea(p.get("tramite")), "mensaje": una_linea(mensaje if p.get("mensaje_entero") else sin_encabezado(mensaje))}
 
 
 def _despachar_una(repo: Repositorio, accion: dict, emisor: Emisor, ahora: datetime) -> str:
@@ -226,13 +238,8 @@ def _despachar_una(repo: Repositorio, accion: dict, emisor: Emisor, ahora: datet
         rol = (pay.get("rol") or "").lower()
         if rol == "ceci":
             numero = config.CECI_WHATSAPP
-            plantilla = config.WATI_PLANTILLA_CECI
-        elif rol == "asesor":
+        else:  # asesor o cliente
             numero = pay.get("numero") or pay.get("destinatario")
-            plantilla = config.WATI_PLANTILLA_ASESOR
-        else:  # cliente
-            numero = pay.get("numero") or pay.get("destinatario")
-            plantilla = config.WATI_PLANTILLA_CLIENTE
         # Un número de WhatsApp es telefónico; si el destinatario es un email, no sirve.
         if not numero or "@" in str(numero):
             repo.actualizar_accion(aid, "pendiente_wati",
@@ -243,10 +250,10 @@ def _despachar_una(repo: Repositorio, accion: dict, emisor: Emisor, ahora: datet
         wati = WatiLaboratorio() if wati_lab else wati_desde_config()
         if accion.get("borrador_editado"):  # Ceci lo modificó (Telegram / panel): sale su texto
             pay = {**pay, "mensaje": accion["borrador_editado"]}
-        params = {"mensaje": pay.get("mensaje", "")}
-        # Avisos del motor por etapa → la plantilla de su destinatario (equipo / cliente / guía).
-        if pay.get("etapa"):
-            plantilla, params = plantilla_etapas(pay)
+        # Los dos motores usan la plantilla de su destinatario (equipo / cliente / guía).
+        if not pay.get("etapa"):
+            pay = {**pay, "params": params_del_ticket(repo.obtener_ticket(accion["ticket_id"]) or {})}
+        plantilla, params = plantilla_etapas(pay)
         res = wati.enviar_plantilla(numero, plantilla, params)
         if res.get("simulado"):
             repo.actualizar_accion(aid, "simulada", res)

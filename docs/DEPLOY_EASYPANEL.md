@@ -89,7 +89,7 @@ El token se genera igual que el de arriba, pero se inicia sesión con integracio
 | `ALLIANZ_DEST` | correo del Directorio Allianz | Sin esto, los envíos a Allianz quedan **bloqueados** |
 | `ALLIANZ_DIRECTORIO` | JSON por trámite | Opcional; cae a `ALLIANZ_DEST` |
 | `WATI_API_URL` / `WATI_API_TOKEN` | de WATI | Sin credenciales, WhatsApp corre en modo laboratorio (no envía → `pendiente_wati`) |
-| `WATI_PLANTILLA_ASESOR` / `_CLIENTE` / `_CECI` | nombres de plantilla | Plantillas aprobadas en WATI |
+| `WATI_PLANTILLA_AVISO_EQUIPO` / `_AVISO_CLIENTE` | nombres de plantilla | Plantillas aprobadas en WATI |
 | `CECI_WHATSAPP` | `+52…` | Número fijo de Ceci (visto bueno de críticas, Fase E) |
 | `SLA_DEFAULT_HORAS` / `SLA_AVISO_HORAS` | `72` / `24` | SLA hábiles (Fase C) |
 | `GMAIL_QUERY` | `is:unread` | Qué correos levanta el polling |

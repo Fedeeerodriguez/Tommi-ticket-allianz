@@ -348,8 +348,10 @@ def escanear_vencimientos(repo: Repositorio, ahora: datetime | None = None,
             continue  # todavía lejos del vencimiento
         # Dedup (bug fix): antes solo miraba estado='sugerida', pero la acción pasa a
         # 'pendiente_wati' tras el despacho → se apilaba uno por ciclo. Ahora dedup por
-        # cualquier recordatorio_sla vivo del ticket.
-        if _ya_hay_accion(repo, t["id"], "recordatorio_sla"):
+        # cualquier recordatorio_sla del ticket, también el ya enviado, fallido o descartado: sin eso, con el
+        # envío real prendido salía uno en cada ciclo.
+        if any(a.get("tipo_accion") == "recordatorio_sla" and a.get("estado") != "omitida"
+               for a in repo.listar_acciones(ticket_id=t["id"])):
             continue
         vencido = falta.total_seconds() <= 0
         etiqueta = "VENCIÓ" if vencido else f"vence en ~{int(falta.total_seconds() // 3600)}h"

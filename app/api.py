@@ -13,6 +13,7 @@ Endpoints (todos bajo /api/tickets-allianz):
   POST /api/tickets-allianz/aprobacion/{id}            -> guía de aportación: aprobar | corregir | descartar (Etapa 2)
   POST /api/tickets-allianz/{id}/etapa                 -> marcar a mano "pago/respuesta enviada" (Etapa 2)
   POST /api/tickets-allianz/accion/{id}/aprobar        -> correo retenido para Ceci: enviar | descartar
+  POST /api/tickets-allianz/accion/{id}/fallida        -> envío que falló: reintentar | descartar
   GET  /api/tickets-allianz/tramites/catalogo          -> trámites para el selector (Etapa 3)
   POST /api/tickets-allianz/tramites/vista-previa      -> identifica la póliza y arma el correo (no guarda)
   POST /api/tickets-allianz/tramites                   -> abre el trámite: ticket + correo a Allianz
@@ -59,7 +60,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_VIVOS = {"sugerida", "pendiente_ceci", "pendiente_wati", "simulada"}
+_VIVOS = {"sugerida", "pendiente_ceci", "pendiente_wati", "simulada", "fallida"}
 # Calificación de la respuesta que propone el agente (feedback del equipo en el sandbox).
 # Se guarda en la columna `veredicto` (reutilizada) para no migrar la base.
 _CALIF = {"pendiente", "buena", "regular", "mala"}
@@ -187,6 +188,7 @@ def listar(filtro: Optional[str] = None, _=Depends(_auth)):
                 "estado": a.get("estado"), "calificacion": cal,
                 "nota_revision": a.get("nota_revision"), "borrador": _borrador(a),
                 "editado": bool(a.get("borrador_editado")),
+                "error": error_envio(a) if a.get("estado") == "fallida" else None,
             })
         items.append({
             "id": t["id"], "nro_ticket": t.get("nro_ticket"), "poliza": t.get("poliza"),
@@ -289,6 +291,8 @@ def motivos_para_ceci(repo, t: dict, guia=_SIN_CALCULAR) -> list[str]:
     if any(a.get("tipo_accion") in ("escalar_allianz", "abrir_tramite")
            for a in repo.listar_acciones(ticket_id=t["id"], estado="bloqueada")):
         motivos.append("escalacion_bloqueada")
+    if repo.listar_acciones(ticket_id=t["id"], estado="fallida"):
+        motivos.append("envio_fallido")
     eventos = repo.listar_eventos(t["id"])
     if (t.get("estado") or "") == "solicitud":
         motivos.append("solicitud_tommy")
@@ -495,7 +499,7 @@ def editar_borrador(accion_id: int, body: BorradorIn, _=Depends(_auth)):
 
 # ─────────────────────────── Correos retenidos para Ceci: enviar o descartar ───────────────────────────
 class DecisionIn(BaseModel):
-    decision: str                         # enviar | descartar
+    decision: str                         # enviar | descartar (fallida: reintentar | descartar)
     usuario: Optional[str] = None
     motivo: Optional[str] = None
 
@@ -520,6 +524,34 @@ def aprobar_accion(accion_id: int, body: DecisionIn, _=Depends(_auth)):
         repo.agregar_evento(a["ticket_id"], None, "visto_bueno", f"Correo descartado por {por}")
         return {"ok": True, "accion_id": accion_id, "estado": "rechazada", "motivo": "descartado: no se manda"}
     raise HTTPException(status_code=400, detail="decision: enviar | descartar")
+
+
+def error_envio(a: dict) -> str:
+    """Por qué no salió, en una línea (WATI y el correo lo dejan en `error`; si no, el código HTTP)."""
+    res = _json(a.get("resultado"))
+    return str(res.get("error") or (f"el servicio respondió {res['status']}" if res.get("status") else "sin detalle"))[:200]
+
+
+@app.post("/api/tickets-allianz/accion/{accion_id}/fallida")
+def resolver_fallida(accion_id: int, body: DecisionIn, _=Depends(_auth)):
+    """Un envío que falló: 'reintentar' lo vuelve a la cola (sale en el próximo ciclo), 'descartar' no lo manda.
+    No se reintenta solo: si el error fue de conexión, el mensaje pudo haber llegado igual y saldría dos veces."""
+    if body.decision not in ("reintentar", "descartar"):
+        raise HTTPException(status_code=400, detail="decision: reintentar | descartar")
+    repo = _get_repo()
+    a = next((x for x in repo.listar_acciones(estado="fallida") if x["id"] == accion_id), None)
+    if not a:
+        raise HTTPException(status_code=404, detail="no hay un envío fallido con ese id")
+    por = f"panel:{(body.usuario or 'ceci').strip()[:40]}"
+    if body.decision == "reintentar":
+        # `aprobado_por`: si el correo necesitaba visto bueno, ya lo tenía (falló al salir); no se pide de nuevo.
+        repo.actualizar_accion(accion_id, "sugerida", {"aprobado_por": por})
+        repo.agregar_evento(a["ticket_id"], None, "reintento", f"Envío fallido reintentado por {por}")
+        return {"ok": True, "accion_id": accion_id, "estado": "sugerida", "motivo": "se reintenta en el próximo ciclo"}
+    repo.actualizar_accion(accion_id, "rechazada",
+                           {"rechazado_por": por, "motivo": body.motivo or "", "error": error_envio(a)})
+    repo.agregar_evento(a["ticket_id"], None, "reintento", f"Envío fallido descartado por {por}")
+    return {"ok": True, "accion_id": accion_id, "estado": "rechazada", "motivo": "descartado: no se manda"}
 
 
 # ─────────────────────────── Interruptor de envío real por proceso ───────────────────────────
