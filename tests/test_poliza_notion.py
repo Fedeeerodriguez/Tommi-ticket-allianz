@@ -57,11 +57,16 @@ def _ent(asunto, cuerpo=""):
     ("Cambio de agente / MANUEL PEREZ / SVIP 5678", "SVIP-5678"),
     ("RE: Re: Aclaracion de pagos / Virginia Perez / PLU3 / 412364", "PLU3-412364"),
     ("Póliza PLU3-412364 y PLU3 / 999999", "PLU3-412364"),          # la forma clásica sigue ganando
+    ("Aplicación de pago / OPPT / 48211", "OPPT-48211"),
+    ("Emisión OPPT 51234 No. Solicitud: 25290001", "OPPT-51234"),
+    ("Emisión OPPT-51234 No. Solicitud: 25290001", "OPPT-51234"),
+    ("ATENDIDA OP3D-14798", "OP3D-14798"),
+    ("Cambio de agente / OP3D / 14798", "OP3D-14798"),
 ])
 def test_poliza_separada_en_el_asunto(asunto, poliza):
     assert _ent(asunto)["poliza"] == poliza
 
 
-@pytest.mark.parametrize("asunto", ["Domicilio CP 12345", "GMMI 2026 renovación", "Folio 123456"])
+@pytest.mark.parametrize("asunto", ["Domicilio CP 12345", "GMMI 2026 renovación", "Folio 123456", "Trámite GMMI 98577", "Solicitud OPPT 25290001"])
 def test_no_toma_cualquier_sigla_con_numero(asunto):
     assert not _ent(asunto).get("poliza")

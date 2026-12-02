@@ -20,7 +20,8 @@ _RE_POLIZA_KW = re.compile(r"\bp[oó]liza\s*[:#nº]*\s*((?=[A-Z\-]*\d)[A-Z0-9][A
 _RE_POLIZA_PAT = re.compile(r"\b([A-Z]{2,5}\d?-\d{4,7})\b")
 # Allianz también la escribe separada en el asunto: "PLU3 / 412364", "SVIP - 1234", "SVIP 1234" (01/12: 3 de 4
 # tickets nuevos quedaron sin póliza). Solo con prefijos de póliza conocidos, para no tomar un "CP 12345".
-_PREFIJOS_POLIZA = ("PLU3", "SVIP", "VIPP", "OP3", "AUIN")
+# GMMI y GMLI no van: "GMMI 98577" (con espacio) es una solicitud.
+_PREFIJOS_POLIZA = ("PLU3", "SVIP", "VIPP", "OPPT", "OP3D", "OP3", "AUIN")
 _RE_POLIZA_SEP = re.compile(r"\b(" + "|".join(_PREFIJOS_POLIZA) + r")\s*[-/]?\s*(\d{4,7})\b")
 
 
