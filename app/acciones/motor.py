@@ -4,7 +4,7 @@ Reglas (modo sugerencia, no envía nada):
   - DELICADO → SOLO escalar a Ceci (no se auto-notifica al cliente).           [M5]
   - A_respuesta_ticket → avisar al cliente + al asesor (WhatsApp coloquial).    [M4]
   - B_acuse_ticket     → avisar al asesor (se abrió el ticket).
-  - C_allianz_pide     → avisar al cliente + recordatorio a +2 días.            [M7]
+  - C_allianz_pide     → avisar al cliente + recordatorio interno a +2 días.    [M7]
   - E_cc_cliente       → recordatorio a +2 días (esperamos respuesta de Allianz).
   - D_reenvio_asesor   → sugerir envío a Allianz (Fase 4) + avisar al asesor.
 
@@ -24,6 +24,10 @@ from app.tramites import Ruta, identificar_tramite, instrucciones_cliente
 from . import resumen
 
 _DIAS_RECORDATORIO = 2
+
+# Notas para el equipo ("Reactivar ticket sin novedades…", "Recordatorio: verificar si…"): se ven en el panel y
+# no salen a nadie (Fede, 02/12). El despacho las frena aunque vengan con otro canal (las encoladas antes).
+NOTAS_INTERNAS = ("recordatorio", "reactivacion")
 
 # Estados en los que una acción sigue "viva" (aún no despachada/descartada). Sirve para no
 # apilar duplicados: mientras haya una acción viva del mismo tipo, no se crea otra.
@@ -156,8 +160,8 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
         plan.append(_msg("avisar_asesor", "wati", "asesor", asesor_dest, ctx, numero=tel_asesor))
     elif tipo == TipoCorreo.C_ALLIANZ_PIDE:
         plan.append(_msg("avisar_cliente", "wati", "cliente", cliente_dest, ctx, numero=tel_cliente))
-        plan.append({"tipo_accion": "recordatorio", "canal": "wati", "rol": "cliente",
-                     "destinatario": cliente_dest, "numero": tel_cliente,
+        plan.append({"tipo_accion": "recordatorio", "canal": "interno", "rol": "seguimiento",
+                     "destinatario": None,
                      "programada_para": _mas_dias(_DIAS_RECORDATORIO),
                      "mensaje": "Recordatorio: verificar si el cliente envió lo que pidió Allianz."})
     elif tipo == TipoCorreo.E_CC_CLIENTE:
@@ -291,36 +295,44 @@ def _lo_maneja_motor_etapas(t: dict) -> bool:
     return bool(config.MOTOR_ETAPAS and t.get("etapa"))
 
 
+def _fecha(v) -> Optional[datetime]:
+    """Fecha de la base (datetime en PG, texto en SQLite) con zona, o None."""
+    try:
+        ts = v if isinstance(v, datetime) else datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def es_nota_vigente(accion: dict, ticket: dict) -> bool:
+    """Una nota interna creada desde la última novedad del ticket: sigue valiendo (el panel la muestra y no se
+    crea otra igual). Con una novedad nueva, caduca."""
+    if accion.get("tipo_accion") not in NOTAS_INTERNAS:
+        return False
+    creada, ultima = _fecha(accion.get("created_at")), _fecha(ticket.get("ultima_actividad"))
+    return creada is None or ultima is None or creada >= ultima
+
+
 def escanear_inactividad(repo: Repositorio, dias: int = 3) -> list[dict]:
-    """M7: tickets sin actividad hace > `dias` y no resueltos → encola un recordatorio de
-    reactivación al responsable. Devuelve las acciones encoladas. (No envía nada.)"""
+    """M7: tickets sin actividad hace > `dias` y no resueltos → una nota interna para el panel, UNA por cada
+    período sin novedades. Devuelve las acciones encoladas. (No envía nada.)"""
     encoladas = []
     umbral = datetime.now(timezone.utc) - timedelta(days=dias)
     for t in repo.listar_tickets(limite=500, cobranza=False):
         estado = (t.get("estado") or "")
         if estado in ("resuelto",) or _lo_maneja_motor_etapas(t):
             continue
-        ult = t.get("ultima_actividad")
-        # ult puede venir como datetime (PG) o str (SQLite); normalizamos a comparación simple.
-        try:
-            ts = ult if isinstance(ult, datetime) else datetime.fromisoformat(str(ult).replace("Z", "+00:00"))
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-        except Exception:  # noqa: BLE001
-            continue
-        if ts < umbral:
-            # Dedup (bug fix): no apilar una reactivación por cada corrida; una viva alcanza.
-            if _ya_hay_accion(repo, t["id"], "reactivacion"):
+        ts = _fecha(t.get("ultima_actividad"))
+        if ts and ts < umbral:
+            # Cuenta también la ya despachada ('omitida'): sin eso se creaba una por día (342 en 22 tickets).
+            if any(a.get("tipo_accion") == "reactivacion" and es_nota_vigente(a, t)
+                   for a in repo.listar_acciones(ticket_id=t["id"])):
                 continue
-            rol = "cliente" if estado == "esperando_cliente" else (
-                "asesor" if estado == "esperando_asesor" else "seguimiento")
-            numero = t.get("telefono_cliente") if rol == "cliente" else (
-                t.get("telefono_asesor") if rol == "asesor" else None)
-            aid = repo.crear_accion(t["id"], "reactivacion", "wati" if rol != "seguimiento" else "interno",
-                                    {"rol": rol, "numero": numero,
+            aid = repo.crear_accion(t["id"], "reactivacion", "interno",
+                                    {"rol": "seguimiento",
                                      "mensaje": f"Reactivar ticket sin novedades hace {dias}+ días "
                                                 f"(estado {estado})."})
-            encoladas.append({"ticket_id": t["id"], "accion_id": aid, "rol": rol})
+            encoladas.append({"ticket_id": t["id"], "accion_id": aid, "rol": "seguimiento"})
     return encoladas
 
 

@@ -47,6 +47,7 @@ from app.acciones.mensajes_etapa import (
     ETIQUETAS, FALTA_COMPLETAR, NOMBRES_CAMPOS, campos_guia, etiqueta, faltan_del_ticket,
     faltan_en_guia,
 )
+from app.acciones.motor import es_nota_vigente
 from app.acciones.motor_etapas import RANGO, _parse_ts
 from app.db import get_repo
 
@@ -140,6 +141,18 @@ def _borrador(a: dict) -> Optional[str]:
     return a.get("borrador_editado") or pay.get("cuerpo") or pay.get("mensaje") or res.get("cuerpo")
 
 
+def notas_a_mostrar(acciones: list[dict], ticket: dict) -> set:
+    """Las notas internas quedan 'omitida' (no se mandan a nadie): se ve la última de cada tipo, hasta la próxima
+    novedad del ticket, salvo que ya haya una viva de ese tipo."""
+    vivas = {a.get("tipo_accion") for a in acciones if a.get("estado") in _VIVOS}
+    ultimas: dict = {}
+    for a in acciones:
+        tipo = a.get("tipo_accion")
+        if a.get("estado") == "omitida" and tipo not in vivas and es_nota_vigente(a, ticket):
+            ultimas[tipo] = max(a["id"], ultimas.get(tipo, 0))
+    return set(ultimas.values())
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True, "servicio": "ticket-allianz-seguimiento"}
@@ -176,8 +189,10 @@ def listar(filtro: Optional[str] = None, _=Depends(_auth)):
     items = []
     for t in tickets:
         acc = []
-        for a in repo.listar_acciones(ticket_id=t["id"]):
-            if a.get("estado") not in _VIVOS:
+        todas = repo.listar_acciones(ticket_id=t["id"])
+        notas = set() if cobranza else notas_a_mostrar(todas, t)
+        for a in todas:
+            if a.get("estado") not in _VIVOS and a["id"] not in notas:
                 continue
             cal = (a.get("veredicto") or "pendiente")
             if cal not in _CALIF:      # veredictos viejos (aprobado/rechazado) → pendiente
