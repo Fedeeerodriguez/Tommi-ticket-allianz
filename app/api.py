@@ -552,7 +552,7 @@ def ver_resumen_cobranza(_=Depends(_auth)):
     texto del correo a Ceci y Yans, enviado o en vista previa)."""
     from app.acciones import cobranza_resumen as cr
     repo = _get_repo()
-    pend = repo.listar_acciones(estado=cr.EN_RESUMEN)
+    pend = cr.sin_cobradas(repo.listar_acciones(estado=cr.EN_RESUMEN))
     filas = cr._por_poliza(pend)
     ultimo = repo.leer_valor(cr.CLAVE_PREVIA)
     return {"modo": config.COBRANZA_MODO, "hora_mx": config.COBRANZA_RESUMEN_HORA_MX,

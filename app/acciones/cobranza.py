@@ -8,12 +8,17 @@ fuera de alcance; ahora, con COBRANZA_AVISOS, se identifica la póliza en Notion
 asesor (para que contacte al cliente) y a Ceci, con lo que pidió Ceci: la cantidad pendiente y que a
 los 60 días de atraso Allianz puede cancelar el plan.
 
-Cada correo queda como un ticket `proceso=cobranza` ya cerrado: así se ve en el panel y los avisos
+Con el MISMO asunto Allianz avisa también los cobros que sí pasaron ("APROBADA", "COBRANZA EXITOSA": 7 de cada
+10 avisos). Esos no son un rechazo (`cobrado`): no crean ticket ni avisos. Si la póliza tenía un rechazo reciente,
+se anota en su ticket y el rechazo de esa aportación sale de los resúmenes.
+
+Cada rechazo queda como un ticket `proceso=cobranza` ya cerrado: así se ve en el panel y los avisos
 usan el mismo despacho (respeta DRY_RUN y MOTOR_ETAPAS_ROLES).
 """
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app import config
@@ -24,6 +29,7 @@ from app.db.repo import Repositorio
 from app.enriquecimiento.identificar import Buscador, identificar
 
 ETAPA = "cargo_rechazado"
+ETAPA_COBRADO = "cargo_cobrado"
 PROCESO = "cobranza"
 
 _RE_ASUNTO = re.compile(r"notificaci[oó]n\s+de\s+cobranza\s*\(\s*([A-Z0-9]{3,5})\s*/\s*(\d+)\s*\)", re.I)
@@ -32,6 +38,9 @@ _RE_INTENTO = re.compile(r"pasado\s+" + _FECHA + r"\s+hicimos\s+un\s+intento\s+d
 _RE_MONTO = re.compile(r"cantidad\s+de\s+(\$\s?[\d.,]+)", re.I)
 _RE_APORTACION = re.compile(r"aportaci[oó]n\s+n[uú]mero\s+(\d+)", re.I)
 _RE_MOTIVO = re.compile(r"(?:banco|instituci[oó]n)\s+nos\s+notific[oó]\s+[\"“”']([^\"“”']{2,80})[\"“”']", re.I)
+# Lo que responde el banco cuando el cobro SÍ pasó. Se exige la respuesta completa: cualquier otra cosa (o ninguna)
+# se sigue tratando como rechazo, que es el error menos grave.
+_RE_COBRADO = re.compile(r"(?:aprobad[ao]|cobranza\s+exitosa)\W*", re.I)
 _RE_PROXIMO = re.compile(r"pr[oó]ximo\s+" + _FECHA + r"\s+realizaremos\s+un\s+nuevo\s+intento", re.I)
 
 
@@ -51,6 +60,11 @@ def detectar(asunto: Optional[str], cuerpo: Optional[str]) -> Optional[dict]:
     return {"producto": prod, "poliza": f"{prod}-{m.group(2)}", "fecha_intento": uno(_RE_INTENTO),
             "monto": (uno(_RE_MONTO) or "").replace("$ ", "$") or None, "aportacion": uno(_RE_APORTACION),
             "motivo": motivo.capitalize() if motivo else None, "proximo_intento": uno(_RE_PROXIMO)}
+
+
+def cobrado(d: Optional[dict]) -> bool:
+    """El aviso es de un cobro que pasó. Mira solo `motivo`: sirve también para los avisos ya guardados."""
+    return bool(_RE_COBRADO.fullmatch(((d or {}).get("motivo") or "").strip()))
 
 
 def textos(d: dict, cliente: str) -> dict[str, str]:
@@ -73,6 +87,8 @@ def procesar(repo: Repositorio, correo_id: Optional[int], asunto: str, d: dict,
              buscar: Optional[Buscador] = None) -> dict:
     """Crea el ticket de cobranza (cerrado) y encola los avisos. Devuelve {ticket_id, plan, omitidos}."""
     from app.acciones import cobranza_resumen
+    if cobrado(d):
+        return _procesar_cobrado(repo, correo_id, d)
     ident = identificar(poliza=d["poliza"], buscar=buscar)
     datos = ident.datos if ident.ok else {}
     if cobranza_resumen.activo():
@@ -109,17 +125,38 @@ def procesar(repo: Repositorio, correo_id: Optional[int], asunto: str, d: dict,
     return {"ticket_id": tid, "plan": plan, "omitidos": omitidos, "identificacion": ident.estado}
 
 
+def _procesar_cobrado(repo: Repositorio, correo_id: Optional[int], d: dict) -> dict:
+    """Cobro que pasó: nadie recibe nada. Solo se anota si la póliza tiene un ticket de cobranza reciente."""
+    from app.acciones import cobranza_resumen
+    desde = datetime.now(timezone.utc) - timedelta(days=config.COBRANZA_AGRUPAR_DIAS)
+    previo = repo.buscar_cobranza(d["poliza"], desde)
+    salida = {"ticket_id": previo["id"] if previo else None, "plan": [], "omitidos": [], "cobrado": True}
+    if not previo:
+        return salida
+    tid = previo["id"]
+    if correo_id:
+        repo.vincular_correo(correo_id, tid)
+    if cobranza_resumen.activo():
+        cobranza_resumen.guardar_cobro(repo, tid, d, correo_id)
+        debe = cobranza_resumen.sin_cobradas(cobranza_resumen.avisos_de(repo, tid))
+        if not debe and previo.get("etapa") == ETAPA:
+            repo.actualizar_ticket(tid, etapa=ETAPA_COBRADO)
+    repo.agregar_evento(tid, correo_id, "cobranza",
+                        f"Allianz cobró la aportación{' n° ' + d['aportacion'] if d.get('aportacion') else ''}"[:200])
+    return salida
+
+
 def _procesar_para_resumen(repo: Repositorio, correo_id: Optional[int], asunto: str, d: dict, ident, datos: dict) -> dict:
     """Modo resumen: el aviso se guarda para el resumen del día (no sale nada ahora). Los reintentos de la misma
     póliza van al mismo ticket."""
-    from datetime import datetime, timedelta, timezone
-
     from app.acciones import cobranza_resumen
     desde = datetime.now(timezone.utc) - timedelta(days=config.COBRANZA_AGRUPAR_DIAS)
     previo = repo.buscar_cobranza(d["poliza"], desde)
     if previo:
         tid = previo["id"]
-        repo.actualizar_ticket(tid, estado="resuelto")   # mueve ultima_actividad: vuelve arriba en el panel
+        # Mueve ultima_actividad: vuelve arriba en el panel.
+        repo.actualizar_ticket(tid, estado="resuelto",
+                               **({"etapa": ETAPA} if previo.get("etapa") == ETAPA_COBRADO else {}))
     else:
         tid = repo.crear_ticket({"estado": "resuelto", "proceso": PROCESO, "producto": d["producto"],
                                  "poliza": d["poliza"], "titulo_hilo": asunto, "etapa": ETAPA,
