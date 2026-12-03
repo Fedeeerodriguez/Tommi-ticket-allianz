@@ -1,7 +1,6 @@
 """Vigía del intake: avisa por Telegram si la casilla deja de leerse.
 
-El 01/12 el intake estuvo 2 h sin leer integraciones@ y nadie se enteró: el worker seguía vivo (los otros jobs
-corrían) pero el job de lectura no completaba ciclos. Ahora:
+Si el job de lectura no completa ciclos, el worker puede seguir vivo (los otros jobs corren) y nadie se entera. Por eso:
 
   - cada ciclo de intake que pudo mirar la casilla deja su hora en `valores` (`intake:ultimo_ok`);
   - un job aparte (`revisar`) mira esa hora cada pocos minutos. Si pasaron más de INTAKE_ALERTA_MIN, manda UN
@@ -45,7 +44,7 @@ def marcar_ok(repo, cuando: Optional[datetime] = None) -> None:
     repo.guardar_valor(CLAVE_OK, (cuando or _ahora()).isoformat())
 
 
-def _avisar(texto: str, transporte: Optional[Transporte]) -> bool:
+def avisar(texto: str, transporte: Optional[Transporte] = None) -> bool:
     chats = config.telegram_alertas_chats()
     if not (chats and config.TELEGRAM_BOT_TOKEN) and transporte is None:
         log.error("vigía: %s (sin TELEGRAM_ALERTAS_CHAT_ID: solo queda en el log)", texto)
@@ -83,12 +82,12 @@ def revisar(repo, arranque: datetime, transporte: Optional[Transporte] = None,
         texto = (f"⚠️ Tommy no está leyendo {buzon}: hace {_hace(minutos)} que no completa una lectura "
                  f"(última: {ult}). Los correos nuevos no están entrando. Revisá los logs del worker en "
                  f"EasyPanel y, si no hay nada claro, reinicialo.")
-        _avisar(texto, transporte)
+        avisar(texto, transporte)
         repo.guardar_valor(CLAVE_ALERTA, ahora.isoformat())
         return {"estado": "caido", "minutos": round(minutos), "avisado": True}
     if minutos <= umbral and alerta:
         texto = f"✅ Tommy volvió a leer {buzon} (estuvo {_hace((ahora - alerta).total_seconds() / 60 + umbral)} sin leer)."
-        _avisar(texto, transporte)
+        avisar(texto, transporte)
         repo.guardar_valor(CLAVE_ALERTA, "")
         return {"estado": "recuperado", "minutos": round(minutos), "avisado": True}
     return {"estado": "caido" if alerta else "ok", "minutos": round(minutos), "avisado": False}

@@ -72,8 +72,8 @@ def cargar_credenciales(buzon: str = "envio"):
     return creds if (creds and creds.valid) else None
 
 
-# Sin esto httplib2 espera para siempre: una llamada colgada a Gmail trababa el intake entero (01/12, 2 h sin
-# leer la casilla) porque el job corre de a uno (max_instances=1) y los ciclos siguientes se saltean.
+# Sin esto httplib2 espera para siempre: una llamada colgada a Gmail puede trabar el intake entero
+# porque el job corre de a uno (max_instances=1) y los ciclos siguientes se saltean.
 GMAIL_TIMEOUT_S = 60
 
 

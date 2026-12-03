@@ -351,3 +351,69 @@ def test_los_cobros_ya_guardados_como_rechazo_tampoco_salen(repo):
         cr.guardar_aviso(repo, tid, {"poliza": pol, "producto": "PLU3", "aportacion": "4",
                                      "motivo": "Cobranza exitosa"}, "X", "OptiMaxx Plus", {}, [], None)
     assert cr.armar_resumen(repo, ahora=HOY, emisor=_Emisor(), pagadas=NINGUNA)["polizas"] == 1
+
+
+# ─────────────── si un correo falla, no se pierde (02/12) ───────────────
+class _Falla(_Emisor):
+    """Falla para `malos` (todos si es None): devuelve error o revienta."""
+    def __init__(self, malos=None, revienta=False):
+        super().__init__()
+        self.malos, self.revienta = malos, revienta
+
+    def enviar(self, para, asunto, cuerpo, **k):
+        if self.malos is None or para[0] in self.malos:
+            if self.revienta:
+                raise TimeoutError("sin conexión")
+            return {"ok": False, "error": "quota"}
+        return super().enviar(para, asunto, cuerpo, **k)
+
+
+@pytest.fixture
+def en_vivo(repo, monkeypatch):
+    monkeypatch.setattr(config, "DRY_RUN", False)
+    interruptor.cambiar(repo, "cobranza", True)
+    alertas = []
+    monkeypatch.setattr(cr.vigia, "avisar", lambda texto, transporte=None: alertas.append(texto))
+    return alertas
+
+
+@pytest.mark.parametrize("revienta", [False, True])
+def test_si_falla_el_correo_a_yans_va_en_el_proximo_sin_repetirle_a_ceci(repo, en_vivo, revienta):
+    _llegan(repo)
+    assert cr.armar_resumen(repo, ahora=HOY, emisor=_Falla(revienta=revienta), pagadas=NINGUNA)["correo_equipo"] is False
+    assert len(repo.listar_acciones(estado=cr.EN_RESUMEN)) == 5 and len(en_vivo) == 1
+    _aviso(construir_grafo(repo), 50, "PLU3-888888")      # otra sin asesor, al día siguiente
+    em = _Emisor()
+    r = cr.armar_resumen(repo, ahora=HOY + timedelta(days=1), emisor=em, pagadas=NINGUNA)
+    assert r["polizas"] == 5 and r["correo_equipo"] is True and len(em.enviados) == 1
+    assert [p["resumen_de"] for p in _sugeridas(repo)] == [["PLU3-999999"], ["PLU3-888888"]]
+    assert repo.listar_acciones(estado=cr.EN_RESUMEN) == [] and len(en_vivo) == 1
+
+
+def test_si_falla_el_correo_de_un_asesor_lo_suyo_va_en_el_proximo_y_al_otro_no_se_le_repite(repo, en_vivo):
+    _llegan(repo)
+    ahora = datetime.now(timezone.utc) + timedelta(minutes=5)
+    malo = "asesor1@babilonia.ai"
+    for dia in (0, 2):                                     # falla dos veces seguidas: se sigue arrastrando
+        em = _Falla([malo])
+        cr.armar_resumen_asesores(repo, ahora=ahora + timedelta(days=dia), emisor=em, pagadas=NINGUNA)
+        assert [e["para"][0] for e in em.enviados] == (["asesor2@babilonia.ai"] if dia == 0 else [])
+    assert [p["numero"] for p in _sugeridas(repo)] == ["5511112222"]   # sin correo no sale "te mandé el detalle"
+    assert len(en_vivo) == 2 and malo in en_vivo[0]
+    em = _Emisor()
+    cr.armar_resumen_asesores(repo, ahora=ahora + timedelta(days=5), emisor=em, pagadas=NINGUNA)
+    assert [e["para"][0] for e in em.enviados] == [malo]
+    assert "Luisa Prueba Soto" in em.enviados[0]["cuerpo"] and "Pedro Dos" in em.enviados[0]["cuerpo"]
+    assert len(_sugeridas(repo)) == 2
+    em = _Emisor()
+    cr.armar_resumen_asesores(repo, ahora=ahora + timedelta(days=7), emisor=em, pagadas=NINGUNA)
+    assert em.enviados == []
+
+
+def test_lo_que_se_le_debe_a_un_asesor_tiene_tope(repo, en_vivo):
+    _llegan(repo)
+    ahora = datetime.now(timezone.utc) + timedelta(minutes=5)
+    cr.armar_resumen_asesores(repo, ahora=ahora, emisor=_Falla(), pagadas=NINGUNA)
+    r = cr.armar_resumen_asesores(repo, ahora=ahora + timedelta(days=cr.ARRASTRE_MAX_DIAS + 1), emisor=_Falla(),
+                                  pagadas=NINGUNA)
+    assert r["asesores"] == 0 and json.loads(repo.leer_valor(cr.CLAVE_FALLIDOS)) == {}
