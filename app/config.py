@@ -64,11 +64,8 @@ ALLIANZ_DIRECTORIO = os.getenv("ALLIANZ_DIRECTORIO", "")
 WATI_API_URL = os.getenv("WATI_API_URL", "").rstrip("/")
 # Se acepta pegado con o sin "Bearer " (así viene en n8n como WATI_TOKEN); el cliente HTTP lo agrega.
 WATI_API_TOKEN = re.sub(r"^\s*bearer\s+", "", os.getenv("WATI_API_TOKEN", ""), flags=re.I).strip()
-WATI_PLANTILLA_ASESOR = os.getenv("WATI_PLANTILLA_ASESOR", "avances")     # plantilla de avances (asesores)
-WATI_PLANTILLA_CLIENTE = os.getenv("WATI_PLANTILLA_CLIENTE", "")          # solo cuando se le pide algo
-WATI_PLANTILLA_CECI = os.getenv("WATI_PLANTILLA_CECI", "")               # intervención/visto bueno de Ceci
 CECI_WHATSAPP = os.getenv("CECI_WHATSAPP", "")                           # número fijo de Ceci (pendiente)
-# Avisos del motor por etapa (Etapas 1 y 2): una plantilla por destinatario, creadas en WATI el
+# Avisos de los dos motores: una plantilla por destinatario, creadas en WATI el
 # 20/10 (docs/TEXTOS_ETAPA2.md). Variables por NOMBRE (el despacho las arma):
 #   equipo  (asesor y Ceci): {{ticket}} {{cliente}} {{tramite}} {{mensaje}}
 #   cliente:                 {{nombre}} {{mensaje}}
