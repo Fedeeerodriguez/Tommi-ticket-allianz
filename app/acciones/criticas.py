@@ -15,13 +15,18 @@ Recién cuando el ticket queda ``autorizado`` (Ceci aprobó) la acción se re-en
 ``sugerida`` y el siguiente despacho la envía de verdad. Si Ceci rechaza, queda
 ``rechazada`` y no se manda.
 
+Desde el 02/12 TODO correo a Allianz espera el visto bueno, sea crítico o no (lo decide el despacho), y con las
+aprobaciones de Telegram prendidas el pedido llega solo por ahí, no además por WATI.
+
 Este guardarraíl es transversal: se aplica desde el despacho, sin importar qué fase generó
 la acción, así que cubre tanto los envíos a Allianz como las confirmaciones al cliente.
 """
 from __future__ import annotations
 
+import json
 import re
 
+from app import config
 from app.db import Repositorio
 
 # Canales que EJECUTAN un envío hacia afuera. Solo estos se frenan por críticos: los canales
@@ -86,11 +91,23 @@ def encolar_visto_bueno_ceci(repo: Repositorio, ticket: dict, borrador: dict) ->
 
 
 def retener_para_ceci(repo: Repositorio, accion: dict, ticket: dict, borrador: dict) -> None:
-    """Deja la acción crítica en 'pendiente_ceci' con su borrador y pide el visto bueno."""
+    """Deja la acción en 'pendiente_ceci' con su borrador y pide el visto bueno."""
     repo.actualizar_accion(accion["id"], "pendiente_ceci",
-                           {"motivo": "acción crítica: requiere visto bueno de Ceci",
+                           {"motivo": "requiere visto bueno de Ceci",
                             "borrador": borrador})
-    encolar_visto_bueno_ceci(repo, ticket, borrador)
+    if not config.hay_telegram():   # con Telegram, el worker le manda el borrador con los botones
+        encolar_visto_bueno_ceci(repo, ticket, borrador)
+
+
+def borrador_retenido(accion: dict) -> dict:
+    """El correo tal como va a salir ({destino, asunto, cuerpo, cc}), guardado al retenerlo. {} si no hay."""
+    r = accion.get("resultado")
+    if isinstance(r, str):
+        try:
+            r = json.loads(r)
+        except ValueError:
+            return {}
+    return (r or {}).get("borrador") or {}
 
 
 def autorizar_ticket(repo: Repositorio, ticket_id: int, por: str = "ceci") -> list[int]:

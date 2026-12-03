@@ -29,6 +29,7 @@ from typing import Callable, Optional
 
 from app import config
 from app.acciones import aprobaciones, mensajes_etapa
+from app.acciones.criticas import borrador_retenido
 from app.db import Repositorio
 
 log = logging.getLogger(__name__)
@@ -233,17 +234,19 @@ def _botones_accion(accion_id: int) -> dict:
 def texto_accion(a: dict, ticket: dict) -> str:
     p = _payload(a)
     ctx = mensajes_etapa.contexto(ticket, {})
-    cuerpo = a.get("borrador_editado") or p.get("cuerpo") or p.get("mensaje") or ""
+    b = borrador_retenido(a)   # lo que de verdad va a salir: `mensaje` puede ser una nota interna
+    cuerpo = a.get("borrador_editado") or b.get("cuerpo") or p.get("cuerpo") or p.get("mensaje") or ""
     if (a.get("canal") or "").lower() == "wati":
         cab = f"WhatsApp para {p.get('rol') or 'el cliente'} · Ticket {ctx['tk']} · {ctx['cliente']}"
         meta = []
     else:
-        cab = f"✉️ {p.get('titulo') or 'Correo para Allianz'} · Ticket {ctx['tk']} · {ctx['cliente']}"
-        meta = [f"Para: {p.get('destinatario') or 'el hilo del ticket en Allianz'}"]
+        para_quien = "Correo para el cliente" if a.get("canal") == "email_cliente" else "Correo para Allianz"
+        cab = f"✉️ {p.get('titulo') or para_quien} · Ticket {ctx['tk']} · {ctx['cliente']}"
+        meta = [f"Para: {p.get('destinatario') or b.get('destino') or 'el hilo del ticket en Allianz'}"]
         if p.get("cc"):
             meta.append(f"Copia: {', '.join(p['cc'])}")
-        if p.get("asunto"):
-            meta.append(f"Asunto: {p['asunto']}")
+        if b.get("asunto") or p.get("asunto"):
+            meta.append(f"Asunto: {b.get('asunto') or p['asunto']}")
         if p.get("adjuntos"):
             meta.append(f"Adjuntos: {', '.join(x.get('nombre', '?') for x in p['adjuntos'])}")
     pie = ("Si está bien, toca Autorizar y sale tal cual. Para cambiarlo, toca Modificar y mándame el texto corregido. "
