@@ -33,6 +33,7 @@ ETAPA_COBRADO = "cargo_cobrado"
 PROCESO = "cobranza"
 
 _RE_ASUNTO = re.compile(r"notificaci[oó]n\s+de\s+cobranza\s*\(\s*([A-Z0-9]{3,5})\s*/\s*(\d+)\s*\)", re.I)
+_RE_RESPUESTA = re.compile(r"\s*(?:re|rv|fw|fwd|tr)\s*:", re.I)
 _FECHA = r"(\d{1,2}\s+de\s+[a-záéíóú]+\s+de\s+\d{4})"
 _RE_INTENTO = re.compile(r"pasado\s+" + _FECHA + r"\s+hicimos\s+un\s+intento\s+de\s+cargo", re.I)
 _RE_MONTO = re.compile(r"cantidad\s+de\s+(\$\s?[\d.,]+)", re.I)
@@ -47,7 +48,7 @@ _RE_PROXIMO = re.compile(r"pr[oó]ximo\s+" + _FECHA + r"\s+realizaremos\s+un\s+n
 def detectar(asunto: Optional[str], cuerpo: Optional[str]) -> Optional[dict]:
     """Datos del aviso de cobranza, o None si el correo no es uno. Lo que no se encuentra queda en None."""
     m = _RE_ASUNTO.search(asunto or "")
-    if not m:
+    if not m or _RE_RESPUESTA.match(asunto or ""):   # "RE: …": contesta una persona, no es el aviso
         return None
     texto = re.sub(r"\s+", " ", cuerpo or "")
 

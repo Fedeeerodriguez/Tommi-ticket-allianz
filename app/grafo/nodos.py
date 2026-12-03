@@ -10,7 +10,7 @@ lógica de estados/eventos/delicado.
 from __future__ import annotations
 
 from app import config
-from app.acciones import cobranza, decidir_y_encolar, despachar_pendientes
+from app.acciones import avisos_allianz, cobranza, decidir_y_encolar, despachar_pendientes
 from app.acciones.abrir_tramite import enlazar as enlazar_tramite
 from app.acciones.motor_etapas import EMISIONES, decidir_por_etapa, ticket_para_emision, usa_motor_etapas
 from app.clasificador import clasificar_l1, clasificar_l2
@@ -80,6 +80,10 @@ def n_persistir(estado: EstadoCorreo, repo: Repositorio) -> dict:
         cob = cobranza.detectar(correo.asunto, correo.cuerpo_texto)
         if cob:  # cargo rechazado: aviso al asesor y a Ceci (n_cobranza), no un ticket de Allianz
             return {**salida, "fin": None, "cobranza": cob}
+    if es_nuevo and avisos_allianz.activo():
+        aviso = avisos_allianz.detectar(correo)
+        if aviso:  # "lo agregó como observador…" / pólizas canceladas (n_aviso_allianz)
+            return {**salida, "fin": None, "aviso_allianz": aviso}
     if config.MOTOR_ETAPAS and es_nuevo:
         etapa = _etapa(estado)
         # Los avisos de emisión no traen n° de ticket (y el clasificador viejo a veces los toma por
@@ -138,6 +142,12 @@ def n_cobranza(estado: EstadoCorreo, repo: Repositorio) -> dict:
     return {"ticket_id": res["ticket_id"], "acciones": res["plan"], "etapa_resultado": res, "ruta": ["cobranza"]}
 
 
+def n_aviso_allianz(estado: EstadoCorreo, repo: Repositorio) -> dict:
+    """Aviso automático que hay que seguir: nos agregaron a una solicitud, o Allianz canceló pólizas."""
+    res = avisos_allianz.procesar(repo, estado.get("correo_id"), estado["correo"].asunto or "", estado["aviso_allianz"])
+    return {"ticket_id": res["ticket_id"], "acciones": res["plan"], "etapa_resultado": res, "ruta": ["aviso_allianz"]}
+
+
 def n_enriquecer(estado: EstadoCorreo, repo: Repositorio) -> dict:
     """Cruce con Notion (asesor/DAF/cliente por póliza o correo) + marca de delicado."""
     ent = dict(estado.get("entidades", {}))
@@ -172,12 +182,16 @@ def n_upsert_ticket(estado: EstadoCorreo, repo: Repositorio) -> dict:
     # asesor y centinela sirven para decidir a quién avisar, nunca para elegir el ticket (se pegaban
     # correos de otros casos). Sin n° → ticket propio.
     ticket = repo.buscar_ticket(ent.get("nro_ticket"), None, None) if ent.get("nro_ticket") else None
-    if not ticket and ent.get("nro_ticket"):
+    provisorio = ticket if ticket and avisos_allianz.liberar_numero(repo, ticket) else None
+    if (not ticket or provisorio) and ent.get("nro_ticket"):
         # Etapa 3: el acuse de un trámite que abrimos desde el panel ("[EXT] <nuestro asunto>") trae el
         # n° que le asignó Allianz: ese ticket todavía no tenía n° y lo recibe acá.
         ticket = enlazar_tramite(repo, _etapa(estado))
         if ticket and ticket.get("nro_ticket") not in (None, "", ent["nro_ticket"]):
             ticket = None
+        if provisorio and ticket and ticket["id"] != provisorio["id"]:
+            avisos_allianz.cerrar_provisorio(repo, provisorio, ticket["id"])
+        ticket = ticket or provisorio
     if ticket:
         ticket_id = ticket["id"]
         campos = {"estado": estado_tk.value, "ultimo_message_id": correo.message_id, "vence_en": vence_en}
