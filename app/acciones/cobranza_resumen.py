@@ -14,6 +14,7 @@ sábado 14/11. Lo acordado con Yans y Ceci (17/11/2026):
       · a cada asesor, UN correo con el detalle de SUS clientes (mismo Excel) y UN WhatsApp con la cantidad.
   - Un rechazo cuya aportación Allianz cobró después (aviso "APROBADA" / "COBRANZA EXITOSA") no sale.
   - Las pólizas que Yans ya marcó en la tabla de Cobranzas de Notion ("Pago hecho" = aplicado) no salen.
+  - Si un correo falla, sus pólizas van en el próximo envío y se avisa por Telegram (TELEGRAM_ALERTAS_CHAT_ID).
   - Al cliente no se le escribe: lo contacta cobranza por su WATI.
 
 Los correos salen solo con el envío real de cobranza prendido (interruptor del panel); si no, queda la vista
@@ -30,7 +31,7 @@ from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from app import config
+from app import config, vigia
 from app.db.repo import Repositorio
 
 log = logging.getLogger(__name__)
@@ -39,10 +40,13 @@ EN_RESUMEN = "en_resumen"
 RESUMIDA = "resumida"
 TIPO = "resumen_cobranza"
 CLAVE_PREVIA = "cobranza_resumen:ultimo"
+CLAVE_CECI = "cobranza_resumen:ceci_avisada"        # acciones ya mandadas a Ceci cuyo correo a Yans falló
 CLAVE_ASESORES = "cobranza_asesores:ultimo"
+CLAVE_FALLIDOS = "cobranza_asesores:fallidos"       # {asesor: desde cuándo se le debe el correo}
 MEXICO = timezone(timedelta(hours=-6))
 MAX_CLIENTES_WHATSAPP = 6   # WhatsApp a Ceci: las 6 con más atraso; el resto está en el correo
 PRIMERA_VEZ_DIAS = 7        # el primer resumen a asesores mira la última semana
+ARRASTRE_MAX_DIAS = 14      # lo que se le debe a un asesor cuyo correo falla siempre (dirección mal) no crece sin fin
 SESENTA = "Recuerda que luego de 60 días de atraso se puede cancelar el plan en cualquier momento."  # Yans, 17/11
 INDICACION_CECI = "No encontré a quién avisarle: asígnalas en Notion o avísale tú al asesor."
 SIN_ASESOR = "Sin asesor"
@@ -163,13 +167,18 @@ def tiene_asesor(f: dict) -> bool:
     return bool(f.get("asesor_correo") or f.get("asesor_numero"))
 
 
+def clave_asesor(f: dict) -> str:
+    """Su correo, o su WhatsApp si no tiene correo ("" = sin asesor)."""
+    return (f.get("asesor_correo") or f.get("asesor_numero") or "").lower()
+
+
 def agrupar(filas: list[dict]) -> tuple["OrderedDict[str, list[dict]]", list[dict]]:
     """(por asesor —su correo, o su WhatsApp si no tiene correo—, sin asesor)."""
     grupos: "OrderedDict[str, list[dict]]" = OrderedDict()
     sin_asesor = []
     for f in filas:
         if tiene_asesor(f):
-            grupos.setdefault((f.get("asesor_correo") or f.get("asesor_numero")).lower(), []).append(f)
+            grupos.setdefault(clave_asesor(f), []).append(f)
         else:
             sin_asesor.append(f)
     return grupos, sin_asesor
@@ -337,9 +346,18 @@ def _enviar(emisor, para: list[str], asunto: str, cuerpo: str, xlsx: Optional[by
             with open(ruta, "wb") as fh:
                 fh.write(xlsx)
             adjuntos.append(ruta)
-        res = emisor.enviar(para, asunto, cuerpo, cc=cc or None, adjuntos=adjuntos or None)
+        try:
+            res = emisor.enviar(para, asunto, cuerpo, cc=cc or None, adjuntos=adjuntos or None)
+        except Exception as ex:  # noqa: BLE001 — un envío que revienta es un envío fallido, no corta el resumen
+            log.exception("cobranza: falló el envío del correo")
+            res = {"ok": False, "error": str(ex)[:200]}
     return {"enviado": bool(res.get("ok") and not res.get("simulado")),
             "resultado": {k: res.get(k) for k in ("ok", "error", "simulado")}}
+
+
+def _error(correo: dict) -> str:
+    r = correo.get("resultado") or {}
+    return str(r.get("error") or ("el emisor está en modo simulado" if r.get("simulado") else "sin detalle"))[:200]
 
 
 def _emisor(emisor):
@@ -353,7 +371,8 @@ def _emisor(emisor):
 def armar_resumen(repo: Repositorio, ahora: Optional[datetime] = None, emisor=None,
                   pagadas: Optional[Pagadas] = None) -> dict:
     """Junta los avisos `en_resumen`: correo con Excel a Yans (COBRANZA_RESUMEN_EMAILS) y WhatsApp a Ceci con
-    las pólizas sin asesor. Los avisos quedan `resumida`. Devuelve qué hizo."""
+    las pólizas sin asesor. Los avisos quedan `resumida`, salvo que el correo falle: ahí esperan al próximo resumen.
+    Devuelve qué hizo."""
     from app.acciones.motor_etapas import TIPO_ACCION, rol_activo
     from app.envio import interruptor
     ahora = ahora or datetime.now(timezone.utc)
@@ -370,15 +389,6 @@ def armar_resumen(repo: Repositorio, ahora: Optional[datetime] = None, emisor=No
     filas, ya_pagadas = quitar_pagadas(todas, pagadas)
     grupos, sin_asesor = agrupar(filas)
 
-    encoladas = []
-    if sin_asesor and rol_activo("ceci"):
-        v = variables_ceci(sin_asesor)
-        encoladas.append(repo.crear_accion(sin_asesor[0]["ticket_id"], TIPO_ACCION["ceci"], "wati", {
-            "rol": "ceci", "numero": None, "destinatario": None, "mensaje": texto_ceci(v),
-            "etapa": "cargo_rechazado", "ronda": 1, "resumen_de": [f["poliza"] for f in sin_asesor],
-            "params": {"plantilla": "cobranza", **v, "ticket": "Cobranza", "tramite": "Cargos rechazados",
-                       "cliente": f"{len(sin_asesor)} clientes"}}))
-
     hoy = ahora.astimezone(MEXICO).strftime("%d/%m")
     xlsx = excel(grupos, sin_asesor) if filas else None
     asunto, cuerpo = texto_equipo(grupos, sin_asesor, hoy, len(ya_pagadas), con_excel=bool(xlsx))
@@ -386,14 +396,38 @@ def armar_resumen(repo: Repositorio, ahora: Optional[datetime] = None, emisor=No
     copia = [x for x in config.COBRANZA_RESUMEN_CC if x and x not in destinos]
     correo = {"asunto": asunto, "cuerpo": cuerpo, "para": destinos, "cc": copia, "enviado": False,
               "excel": bool(xlsx)}
+    fallo = False
     if filas and destinos and interruptor.es_real(repo, "cobranza"):
         correo.update(_enviar(_emisor(emisor), destinos, asunto, cuerpo, xlsx,
                               f"cobranza_{ahora.astimezone(MEXICO):%Y-%m-%d}.xlsx", cc=copia))
+        fallo = not correo["enviado"]
+
+    # Si el resumen anterior no le llegó a Yans, sus avisos siguen acá, pero a Ceci ya se le mandaron.
+    avisadas = set(json.loads(repo.leer_valor(CLAVE_CECI) or "[]"))
+    para_ceci = [f for f in sin_asesor if not set(f["acciones"]) <= avisadas]
+    encoladas = []
+    if para_ceci and rol_activo("ceci"):
+        v = variables_ceci(para_ceci)
+        encoladas.append(repo.crear_accion(para_ceci[0]["ticket_id"], TIPO_ACCION["ceci"], "wati", {
+            "rol": "ceci", "numero": None, "destinatario": None, "mensaje": texto_ceci(v),
+            "etapa": "cargo_rechazado", "ronda": 1, "resumen_de": [f["poliza"] for f in para_ceci],
+            "params": {"plantilla": "cobranza", **v, "ticket": "Cobranza", "tramite": "Cargos rechazados",
+                       "cliente": f"{len(para_ceci)} clientes"}}))
+
     repo.guardar_valor(CLAVE_PREVIA, json.dumps({"en": ahora.isoformat(timespec="seconds"), **correo},
                                                  ensure_ascii=False))
 
-    for a in pendientes:
-        repo.actualizar_accion(a["id"], RESUMIDA, marca)
+    if fallo:
+        if encoladas:
+            avisadas |= {i for f in para_ceci for i in f["acciones"]}
+            repo.guardar_valor(CLAVE_CECI, json.dumps(sorted(avisadas)))
+        vigia.avisar(f"⚠️ No salió el correo de cobranza de hoy ({len(filas)} pólizas): "
+                     f"{_error(correo)}. Van en el próximo resumen.")
+    else:
+        for a in pendientes:
+            repo.actualizar_accion(a["id"], RESUMIDA, marca)
+        if avisadas:
+            repo.guardar_valor(CLAVE_CECI, "[]")
     salida = {"polizas": len(filas), "avisos": len(vigentes), "cobrados": len(pendientes) - len(vigentes),
               "asesores": len(grupos), "pagadas": len(ya_pagadas),
               "sin_asesor": len(sin_asesor), "whatsapp_encolados": len(encoladas), "correo_equipo": correo["enviado"]}
@@ -411,20 +445,29 @@ def _desde_ultimo(repo: Repositorio, ahora: datetime) -> datetime:
 def armar_resumen_asesores(repo: Repositorio, ahora: Optional[datetime] = None, emisor=None,
                            pagadas: Optional[Pagadas] = None) -> dict:
     """A cada asesor: un correo con el detalle de sus clientes con cargo rechazado desde el último envío (con el
-    Excel) y un WhatsApp con la cantidad. Sin asesor no entra acá (ya lo tiene Ceci)."""
+    Excel) y un WhatsApp con la cantidad. Sin asesor no entra acá (ya lo tiene Ceci). Si su correo falla, tampoco sale
+    el WhatsApp (dice que el detalle está en el correo): lo suyo va entero en el próximo envío."""
     from app.acciones.motor_etapas import TIPO_ACCION, _parse_ts, rol_activo
     from app.envio import interruptor
     ahora = ahora or datetime.now(timezone.utc)
     desde = _desde_ultimo(repo, ahora)
+    tope = ahora - timedelta(days=ARRASTRE_MAX_DIAS)
+    debe = {k: max(_parse_ts(v) or desde, tope) for k, v in json.loads(repo.leer_valor(CLAVE_FALLIDOS) or "{}").items()}
+
+    def creado(a):
+        return _parse_ts(a.get("created_at")) or ahora
+    minimo = min([desde, *debe.values()])
     avisos = [a for est in (EN_RESUMEN, RESUMIDA) for a in repo.listar_acciones(estado=est)
-              if a.get("tipo_accion") == TIPO and (_parse_ts(a.get("created_at")) or ahora) > desde]
-    todas = ordenar(_por_poliza(sin_cobradas(avisos)), ahora.astimezone(MEXICO).date())
+              if a.get("tipo_accion") == TIPO and creado(a) > minimo]
+    # Cada asesor, desde su último correo que salió.
+    vigentes = [a for a in sin_cobradas(avisos) if creado(a) > debe.get(clave_asesor(_payload(a)), desde)]
+    todas = ordenar(_por_poliza(vigentes), ahora.astimezone(MEXICO).date())
     filas, ya_pagadas = quitar_pagadas(todas, pagadas)
     grupos, _ = agrupar(filas)
     real = interruptor.es_real(repo, "cobranza")
     hoy = ahora.astimezone(MEXICO).strftime("%d/%m")
-    correos, whatsapp = [], 0
-    for _, fs in grupos.items():
+    correos, whatsapp, fallidos = [], 0, {}
+    for clave, fs in grupos.items():
         para = fs[0].get("asesor_correo")
         if para:
             xlsx = excel(OrderedDict([(para, fs)]), [])
@@ -434,6 +477,9 @@ def armar_resumen_asesores(repo: Repositorio, ahora: Optional[datetime] = None, 
                 c.update(_enviar(_emisor(emisor), [para], asunto, cuerpo, xlsx,
                                  f"cobranza_{ahora.astimezone(MEXICO):%Y-%m-%d}.xlsx"))
             correos.append(c)
+            if real and not c["enviado"]:
+                fallidos[clave] = debe.get(clave, desde).isoformat()
+                continue
         if fs[0].get("asesor_numero") and rol_activo("asesor"):
             v = variables_asesor(fs)
             repo.crear_accion(fs[0]["ticket_id"], TIPO_ACCION["asesor"], "wati", {
@@ -442,7 +488,14 @@ def armar_resumen_asesores(repo: Repositorio, ahora: Optional[datetime] = None, 
                 "params": {"plantilla": "cobranza_asesor", **v, "ticket": "Cobranza", "tramite": "Cargos rechazados",
                            "cliente": v["cantidad"]}})
             whatsapp += 1
+    repo.guardar_valor(CLAVE_FALLIDOS, json.dumps(fallidos))
     repo.guardar_valor(CLAVE_ASESORES, ahora.isoformat(timespec="seconds"))
+    if fallidos:
+        malos = [c for c in correos if not c["enviado"]]
+        vigia.avisar(f"⚠️ Cobranza: no salió el correo a {len(malos)} de {len(grupos)} asesores "
+                     f"({', '.join(c['para'] for c in malos[:5])}{'…' if len(malos) > 5 else ''}): {_error(malos[0])}. "
+                     f"Lo suyo va en el próximo envío (hasta {ARRASTRE_MAX_DIAS} días). Si la dirección está mal, "
+                     f"corrígela en Notion y pásale a mano lo que ya tenía.")
     repo.guardar_valor(f"{CLAVE_ASESORES}:detalle", json.dumps(
         {"en": ahora.isoformat(timespec="seconds"), "desde": desde.isoformat(timespec="seconds"),
          "correos": correos, "whatsapp": whatsapp, "pagadas": len(ya_pagadas)}, ensure_ascii=False))
