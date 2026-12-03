@@ -206,7 +206,8 @@ def _despachar_una(repo: Repositorio, accion: dict, emisor: Emisor, ahora: datet
         return "diferida"  # no se toca todavía; sigue 'sugerida'
 
     # Canal interno (Ceci / seguimiento / panel): no hay envío externo.
-    if canal == "interno":
+    from app.acciones.motor import NOTAS_INTERNAS
+    if canal == "interno" or tipo in NOTAS_INTERNAS:
         repo.actualizar_accion(aid, "omitida", {"motivo": "canal interno (panel/Ceci)"})
         return "omitida"
 
