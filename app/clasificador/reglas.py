@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 
 from app import config
-from app.clasificador.allianz import SubtipoAllianz, clasificar_allianz, es_correo_allianz
+from app.clasificador.allianz import SubtipoAllianz, clasificar_allianz, es_correo_allianz, nfc
 from app.clasificador.etapas import detectar_etapa
 from app.models import Clasificacion, Correo, TipoCorreo
 
@@ -39,7 +39,10 @@ _RE_ACUSE = re.compile(r"\b(se\s+(?:ha\s+|han\s+)?(?:cre|gener|abri|registr|leva
 _RE_PIDE = re.compile(r"\b(favor\s+de|es\s+necesario|requerimos|debe(?:r[aá])?\s+(?:enviar|adjuntar|firmar|completar)|adjunt[ae]|proporcion[ae]|env[ií]e|complete)\b", re.I)
 _RE_PREGUNTA_PRODUCTO = re.compile(r"\b(c[oó]mo|cu[aá]l|cu[aá]nto|qu[eé]|se\s+puede|es\s+posible|duda|consulta|producto|cobertura|prima|comisi[oó]n)\b", re.I)
 _RE_REENVIO = re.compile(r"^(fw:|fwd:|rv:|reenv)", re.I)
+_RE_RESPUESTA = re.compile(r"\s*(?:re|rv|fw|fwd|tr)\s*:", re.I)
 _RE_CODIGO = re.compile(r"\b(c[oó]digo\s+(?:de\s+)?(?:verificaci[oó]n|seguridad|acceso)|one[-\s]?time|otp|2fa|token)\b", re.I)
+_RE_AVISO_A_SEGUIR = re.compile(r"\s*(?:Allianz\s+M[eé]xico\s+lo\s+agreg[oó]\s+como\s+observador|"
+                                r"Notificaci[oó]n\s+Proceso\s+de\s+CANCELACI[OÓ]N)", re.I)
 # Fuera de alcance (Fase G): cobranza / saldo deudor ya lo cubre el WATI del equipo → NO genera
 # ticket. Se matchea sobre el ASUNTO (conservador) para no tragarse tickets reales que mencionen
 # "saldo" al pasar. Ampliar acá si aparecen otras notificaciones fuera de alcance (DAF/emisión).
@@ -81,7 +84,9 @@ def _clasificar_l1(correo: Correo) -> Clasificacion:
 
     # 0.a) FUERA DE ALCANCE: notificaciones de cobranza / saldo deudor → ya las cubre el WATI del
     #      equipo. No generan ticket (van como G_sistema). Antes que todo, para no crear tickets.
-    if _RE_FUERA_ALCANCE.search(asunto):
+    #      Si alguien de Allianz RESPONDE en ese hilo ("RE: … Notificación de Cobranza"), es un mensaje más.
+    respuesta_allianz = es_correo_allianz(correo.remitente) and _RE_RESPUESTA.match(asunto)
+    if _RE_FUERA_ALCANCE.search(asunto) and not respuesta_allianz:
         return Clasificacion(TipoCorreo.G_SISTEMA, 0.9,
                              "notificación de cobranza/saldo (fuera de alcance, la cubre WATI)")
 
@@ -104,6 +109,10 @@ def _clasificar_l1(correo: Correo) -> Clasificacion:
             clf.subtipo = info.subtipo.value
             return clf
         # Allianz pero no-ticket (notificación/marketing) → sigue con las reglas genéricas.
+
+    # 0.c) Avisos automáticos con List-Unsubscribe que NO son publicidad (los sigue app/acciones/avisos_allianz).
+    if _RE_AVISO_A_SEGUIR.match(nfc(asunto)) and es_correo_allianz(correo.remitente):
+        return Clasificacion(TipoCorreo.G_SISTEMA, 0.9, "aviso de Allianz a seguir (observador / cancelación de pólizas)")
 
     # 1) Sistema / 2FA (muy barato y de alta certeza).
     remitente_local = correo.remitente.split("@")[0].lower()

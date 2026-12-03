@@ -247,7 +247,7 @@ class RepositorioPostgres:
     def buscar_cobranza(self, poliza, desde):
         """El ticket de cobranza más nuevo de esa póliza creado desde `desde` (para juntar los reintentos)."""
         with self.conn.cursor() as cur:
-            cur.execute(f"select * from {self._t('tickets')} where proceso='cobranza' and poliza=%s and created_at >= %s "
+            cur.execute(f"select * from {self._t('tickets')} where proceso='cobranza' and nro_ticket is null and poliza=%s and created_at >= %s "
                         f"order by created_at desc limit 1", (poliza, desde))
             filas = self._rows(cur)
             return filas[0] if filas else None
@@ -627,7 +627,7 @@ class RepositorioSQLite:
 
     def buscar_cobranza(self, poliza, desde):
         from app.acciones.motor_etapas import _parse_ts
-        cur = self.conn.execute("select * from tickets where proceso='cobranza' and poliza=? order by id desc", (poliza,))
+        cur = self.conn.execute("select * from tickets where proceso='cobranza' and nro_ticket is null and poliza=? order by id desc", (poliza,))
         return next((dict(r) for r in cur.fetchall() if (_parse_ts(r["created_at"]) or desde) >= desde), None)
 
     def contar_cobranzas(self, desde):
