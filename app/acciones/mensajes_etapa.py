@@ -197,9 +197,16 @@ def campos_guia(datos: Optional[dict]) -> tuple:
     return guia_de(datos)["campos"]
 
 
+# Va pegado al asunto cuando el cliente no se pudo identificar: "APLICACION DE PAGO JUAN PEREZ (cliente no está en Notion)".
+NO_EN_NOTION = " (cliente no está en Notion)"
+
+
 def _dato(v) -> str:
-    """Los rellenos de `contexto` ("—", "cliente sin identificar") no son datos: la guía los deja vacíos."""
-    return "" if v in (None, "", "—", "cliente sin identificar") else str(v)
+    """Los rellenos de `contexto` ("—", "cliente sin identificar", el asunto sin cliente) no son datos: la guía
+    los deja vacíos."""
+    if v in (None, "", "—", "cliente sin identificar") or str(v).endswith(NO_EN_NOTION):
+        return ""
+    return str(v)
 
 
 def datos_guia(ctx: dict, producto: Optional[str] = None) -> dict:
@@ -446,7 +453,13 @@ def contexto(ticket: dict, etapa: dict, datos: Optional[dict] = None,
         else None
     asunto = asunto or ticket.get("titulo_hilo") or ""
     cliente_ref = cliente or "cliente sin identificar"
-    if asunto:
+    # Sin cliente pero con asunto: el nombre suele venir escrito en el asunto ("APLICACION DE PAGO JUAN PEREZ").
+    # Antes salía "cliente sin identificar · APLICACION DE PAGO JUAN PEREZ", que parecía contradecirse: ahora se
+    # muestra el asunto y se aclara que no está en Notion.
+    sin_cliente_con_asunto = not cliente and bool(asunto)
+    if sin_cliente_con_asunto:
+        referencia = f"al trámite «{asunto}» (ticket {tk}; el cliente no está en Notion)"
+    elif asunto:
         referencia = f"al trámite «{asunto}» de {cliente_ref} (ticket {tk})"
     elif sol:
         referencia = f"a la solicitud {sol} de {cliente_ref} (ticket {tk})"
@@ -456,7 +469,7 @@ def contexto(ticket: dict, etapa: dict, datos: Optional[dict] = None,
         referencia = f"al ticket {tk} de {cliente_ref}"
     return {
         "tk": tk,
-        "cliente": cliente or "cliente sin identificar",
+        "cliente": cliente or (f"{asunto}{NO_EN_NOTION}" if sin_cliente_con_asunto else "cliente sin identificar"),
         "nombre": _primer_nombre(cliente),
         "producto": ramo or "—",
         "producto_cliente": ramo_cliente or "tu seguro",
@@ -471,7 +484,7 @@ def contexto(ticket: dict, etapa: dict, datos: Optional[dict] = None,
         "con_poliza": f" (póliza {poliza})" if poliza else "",
         # Trámites: el asunto con que lo abrimos ("Aplicación de mensualidad").
         "asunto": asunto or "—",
-        "con_asunto": f" · {asunto}" if asunto else "",
+        "con_asunto": f" · {asunto}" if asunto and not sin_cliente_con_asunto else "",
         "de_asunto": f" «{asunto}»" if asunto else "",
         "referencia": referencia,
         # Lo que le mandamos a Allianz y quedó sin respuesta (recordatorio "esperando a Allianz").

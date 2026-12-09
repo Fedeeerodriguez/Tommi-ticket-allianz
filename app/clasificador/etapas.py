@@ -126,8 +126,9 @@ _NOMBRES_PRODUCTO = (
     (re.compile(r"educaci[oó]n", re.I), "OP3D"),
     (re.compile(r"optimaxx\s+plus", re.I), "PLU3"),
 )
-# Póliza: prefijo conocido + separador (- / _) + número. "GMMI 98577" (con espacio) es solicitud.
-_RE_POLIZA = re.compile(r"\b(" + "|".join(PRODUCTOS) + r")[-/_](\d{3,})(?:[-_]\d)?\b")
+# Póliza: prefijo conocido + separador (- / _) + número. "GMMI 98577" (solo un espacio) es solicitud.
+# En los asuntos de trámite el separador viene con espacios alrededor ("PLU3 / 123456", "PLU3 - 123456").
+_RE_POLIZA = re.compile(r"\b(" + "|".join(PRODUCTOS) + r")\s*[-/_]\s*(\d{3,})(?:[-_]\d)?\b")
 
 # --------------------------------------------------------------------------- patrones
 _RE_TICKET = re.compile(r"Ticket[-\s#]*(\d{5,})", re.I)

@@ -65,6 +65,9 @@ _VIVOS = {"sugerida", "pendiente_ceci", "pendiente_wati", "simulada", "fallida"}
 # Calificación de la respuesta que propone el agente (feedback del equipo en el sandbox).
 # Se guarda en la columna `veredicto` (reutilizada) para no migrar la base.
 _CALIF = {"pendiente", "buena", "regular", "mala"}
+# Acciones que se sacaron del panel sin borrarlas (las sin calificar de antes de las correcciones del
+# 03/12/2026): quedan en la base con este veredicto y el motivo en `nota_revision`.
+ARCHIVADA = "archivada"
 _repo = None
 
 
@@ -198,6 +201,8 @@ def listar(filtro: Optional[str] = None, _=Depends(_auth)):
         notas = set() if cobranza else notas_a_mostrar(todas, t)
         for a in todas:
             if a.get("estado") not in _VIVOS and a["id"] not in notas:
+                continue
+            if a.get("veredicto") == ARCHIVADA:
                 continue
             cal = (a.get("veredicto") or "pendiente")
             if cal not in _CALIF:      # veredictos viejos (aprobado/rechazado) → pendiente
