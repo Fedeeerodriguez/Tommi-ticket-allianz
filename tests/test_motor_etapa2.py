@@ -436,7 +436,8 @@ def test_tramite_sin_poliza_va_a_ceci_con_el_asunto(repo):
     r = correr(repo, tk, sin, 1, remitente=CALLCENTER)
     assert roles(r) == ["ceci"]
     msg = r["plan"][0]["mensaje"]
-    assert msg.startswith("Ticket 2587626 · cliente sin identificar · Aplicaciónes de mensualidad:")
+    # Sin "cliente sin identificar · <asunto>": parecía contradecirse cuando el asunto trae el nombre.
+    assert msg.startswith("Ticket 2587626 · Aplicaciónes de mensualidad (cliente no está en Notion):")
     assert "⚠️ No pude identificar" in msg
 
 

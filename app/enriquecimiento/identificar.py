@@ -129,15 +129,48 @@ def _resultado(filas: list[dict], via: str, cliente: Optional[str]) -> Identific
     return Identificacion("identificado", via, persona, len(filas), f"por {via}")
 
 
+# Palabras de los asuntos de trámite que no son parte de un nombre ("APLICACION DE PAGO JUAN PEREZ / PLU3 ...").
+_NO_NOMBRE = set("""
+aplicacion aplicaciones aplicar pago pagos mensualidad mensualidades aportacion aportaciones poliza polizas
+solicitud solicitudes tramite tramites ticket cancelacion cancelar cambio cambios forma conducto domiciliacion
+cargo cargos automatico tarjeta cuenta clabe recibo recibos devolucion reembolso rescate retiro retiros endoso
+datos actualizacion correccion alta baja beneficiario beneficiarios contratante asegurado titular cliente
+nuevo negocio urgente seguimiento envio documentos comprobante comprobantes fondos saldo deposito reenvio
+favor apoyo para del las los por con sin una que allianz optimaxx plus vida gastos medicos mayores elite
+patrimonial plan ahorro inversion educativo respuesta
+""".split())
+
+
+def _nombre_en_asunto(asunto: str, buscar: Buscador) -> Optional[Identificacion]:
+    """Busca en Notion un cliente cuyo nombre completo esté dentro del asunto.
+
+    Los trámites traen el nombre mezclado con el tipo de trámite y la póliza, sin un formato fijo. Se piden
+    candidatos con las palabras más largas del asunto y vale solo una persona cuyo nombre (3 palabras o más)
+    aparezca entero en el asunto. Si aparecen dos personas distintas, no se adivina."""
+    palabras = set(norm_nombre(asunto).split())
+    claves = sorted((p for p in palabras if len(p) >= 4 and p not in _NO_NOMBRE), key=len, reverse=True)
+    for palabra in claves[:3]:
+        filas, hay_mas = buscar("cliente_nombre", "contains", palabra, 100)
+        # 3 palabras o más (nombre + 2 apellidos): con 2, "JUAN PEREZ" de Notion calzaría en "JUAN PEREZ LOPEZ".
+        dentro = [f for f in filas
+                  if len(set(norm_nombre(f.get("cliente_nombre")).split())) >= 3
+                  and set(norm_nombre(f.get("cliente_nombre")).split()) <= palabras]
+        if dentro and not hay_mas:
+            r = _resultado(dentro, "nombre", None)
+            r.motivo = "por el nombre del asunto" if r.ok else r.motivo
+            return r
+    return None
+
+
 def identificar(*, nro_solicitud: Optional[str] = None, poliza: Optional[str] = None,
                 cliente: Optional[str] = None, ticket: Optional[dict] = None,
-                buscar: Optional[Buscador] = None) -> Identificacion:
+                buscar: Optional[Buscador] = None, asunto: Optional[str] = None) -> Identificacion:
     # 1) Ya identificado por este flujo o asignado a mano por Ceci. Lo que llenó el enriquecimiento
     #    viejo (sin `identificado_por`) NO se reusa: se vuelve a verificar.
     if ticket and ticket.get("identificado_por"):
         return Identificacion("identificado", "ticket", {k: ticket.get(k) for k in CAMPOS_TICKET},
                               motivo=f"ya identificado en el ticket ({ticket['identificado_por']})")
-    if not (nro_solicitud or poliza or cliente):
+    if not (nro_solicitud or poliza or cliente or asunto):
         return Identificacion("sin_datos", motivo="el correo no trae solicitud, póliza ni nombre")
     buscar = buscar or _buscador_notion()
     if buscar is None:
@@ -169,6 +202,12 @@ def identificar(*, nro_solicitud: Optional[str] = None, poliza: Optional[str] = 
                 iguales = [f for f in filas if mismo_nombre(f.get("cliente_nombre"), cliente)]
                 if iguales and not hay_mas:  # lista completa → se puede decidir
                     return _resultado(iguales, "nombre", None)
+
+        # 5) Sin nombre en el correo: el nombre que venga escrito en el asunto del trámite.
+        if asunto and not cliente:
+            r = _nombre_en_asunto(asunto, buscar)
+            if r:
+                return r
     except Exception as ex:  # noqa: BLE001 — si Notion falla, no se adivina
         log.warning("identificar: Notion falló: %s", ex)
         return Identificacion("sin_coincidencia", motivo=f"Notion falló: {ex}")
@@ -180,10 +219,13 @@ def identificar_y_guardar(repo, ticket: dict, etapa: dict, buscar: Optional[Busc
                           correo_id: Optional[int] = None) -> Identificacion:
     """Identifica con los datos del correo (`etapa` = EtapaCorreo.como_dict()) y, si es una
     identificación nueva, la guarda en el ticket y deja constancia en la bitácora."""
+    from app.clasificador.etapas import _poliza
+    asunto = etapa.get("titulo_hilo") or ticket.get("titulo_hilo")
     ident = identificar(nro_solicitud=etapa.get("nro_solicitud") or ticket.get("nro_solicitud"),
-                        poliza=etapa.get("poliza") or ticket.get("poliza"),
+                        poliza=etapa.get("poliza") or ticket.get("poliza") or _poliza(asunto or ""),
                         cliente=etapa.get("cliente") or ticket.get("cliente_nombre"),
-                        ticket=ticket, buscar=buscar)
+                        ticket=ticket, buscar=buscar,
+                        asunto=asunto)
     if ident.ok and ident.via != "ticket":
         repo.actualizar_ticket(ticket["id"], **ident.campos_ticket(), identificado_por=ident.via)
         repo.agregar_evento(ticket["id"], correo_id, "identificacion",
