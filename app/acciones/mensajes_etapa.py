@@ -289,7 +289,8 @@ TEXTOS_RECORDATORIO: dict[tuple[str, str], dict[str, str]] = {
     # Etapa 2 — proceso corto: el cliente tiene que depositar (desde que Ceci aprobó la guía).
     ("pago", "recordatorio"): {
         "cliente": "Hola {nombre}, te recuerdo que falta tu aportación para activar tu {producto_cliente}. "
-                   "Cuando deposites, mándame por aquí el comprobante y tu estado de cuenta.",
+                   "Cuando deposites, mándame por aquí el comprobante y tu estado de cuenta. Si ya lo hiciste, "
+                   "puedes confirmar con Administrativos (Yanelli) si se reflejó tu pago.",
         "asesor": "Ticket {tk} · {cliente}: el cliente todavía no manda el comprobante de pago de la guía "
                   "de aportación.{ya_cliente}",
     },

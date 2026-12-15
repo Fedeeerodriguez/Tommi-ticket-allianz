@@ -317,6 +317,11 @@ def motivos_para_ceci(repo, t: dict, guia=_SIN_CALCULAR) -> list[str]:
         motivos.append("escalacion_bloqueada")
     if repo.listar_acciones(ticket_id=t["id"], estado="fallida"):
         motivos.append("envio_fallido")
+    # Sin novedades hace días (nota de reactivación vigente): Ceci pidió enterarse (revisión de diciembre).
+    if (t.get("estado") or "") != "resuelto" and any(
+            a.get("tipo_accion") == "reactivacion" and es_nota_vigente(a, t)
+            for a in repo.listar_acciones(ticket_id=t["id"])):
+        motivos.append("sin_novedades")
     eventos = repo.listar_eventos(t["id"])
     if (t.get("estado") or "") == "solicitud":
         motivos.append("solicitud_tommy")

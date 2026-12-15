@@ -33,6 +33,7 @@ MOTIVOS = {
     "rebote": "respuesta rebotada",
     "guia_por_aprobar": "guía de aportación por aprobar",
     "solicitud_tommy": "el cliente pidió un trámite",
+    "sin_novedades": "sin novedades, hay que reactivarlo",
 }
 
 
