@@ -105,3 +105,18 @@ def test_pago_acreditado_no_es_un_requerimiento():
     assert _etapa_persona(msg, "allianz")[0] == Etapa.ATENDIDA
     # con un pedido explícito en el mismo correo sigue siendo requerimiento
     assert _etapa_persona(msg + ". Favor de enviar su estado de cuenta", "allianz")[0] == Etapa.REQUERIMIENTO
+
+
+def test_sin_novedades_llega_al_resumen_de_ceci(repo):
+    from app.api import motivos_para_ceci
+    from app.resumen_equipo import construir_digest
+    tk = repo.crear_ticket({"nro_ticket": "7", "estado": "esperando_allianz", "cliente_nombre": "Ana Pérez"})
+    assert "sin_novedades" not in motivos_para_ceci(repo, repo.obtener_ticket(tk))
+    repo.conn.execute("update tickets set ultima_actividad=datetime('now','-9 days')")
+    repo.conn.commit()
+    escanear_inactividad(repo, dias=3)
+    assert "sin_novedades" in motivos_para_ceci(repo, repo.obtener_ticket(tk))
+    asunto, cuerpo, _ = construir_digest(repo)
+    assert "Ticket 7" in cuerpo and "sin novedades" in cuerpo
+    repo.actualizar_ticket(tk, estado="resuelto")
+    assert "sin_novedades" not in motivos_para_ceci(repo, repo.obtener_ticket(tk))
