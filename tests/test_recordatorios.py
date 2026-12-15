@@ -29,7 +29,7 @@ def aislado(monkeypatch):
     monkeypatch.setattr(config, "OPENAI_API_KEY", "")
     monkeypatch.setattr(config, "DRY_RUN", True)
     monkeypatch.setattr(config, "PANEL_URL", "")
-    monkeypatch.setattr(config, "ESCALA_CC", ["penny.ortiz@allianz.com.mx"])
+    monkeypatch.setattr(config, "ESCALA_CC", ["nelda.baqueiro@allianz.com.mx"])
     monkeypatch.setattr(config, "ESCALAR_A_ALLIANZ", True)
     monkeypatch.setattr(config, "ALLIANZ_DEST", "allianz.mexico@allianz.com.mx", raising=False)
 
@@ -87,8 +87,8 @@ def test_c4_corta_a_tiempo_y_escala_a_allianz_para_aprobar(repo):
     assert [a["rol"] for a in r["plan"]] == ["ceci"] and "Allianz no responde" in r["plan"][0]["mensaje"]
     e = escanear_recordatorios(repo, utc(30, 17))
     correo = next(a for a in e["plan"] if a["tipo_accion"] == "escalar_allianz")
-    # Copia a la ejecutiva del producto (gastos médicos → Blanca) y a Penny; firma Cecilia Cansino (Ceci, 17/11).
-    assert correo["cc"] == ["blanca.xuluc@allianz.com.mx", "penny.ortiz@allianz.com.mx"]
+    # Copia a la ejecutiva del producto (gastos médicos → Blanca) y a Nelda; firma Cecilia Cansino (Ceci, 17/11).
+    assert correo["cc"] == ["blanca.xuluc@allianz.com.mx", "nelda.baqueiro@allianz.com.mx"]
     assert "no hemos recibido respuesta" in correo["cuerpo"]
     assert correo["cuerpo"].endswith("Quedamos atentos.\nCecilia Cansino\nBabilonia")
     assert any(a["rol"] == "ceci" and "para que lo apruebes" in a["mensaje"] for a in e["plan"])
@@ -103,7 +103,7 @@ def test_c4_corta_a_tiempo_y_escala_a_allianz_para_aprobar(repo):
     esc = next(a for a in repo.listar_acciones(tk) if a["tipo_accion"] == "escalar_allianz")
     res = json.loads(esc["resultado"])
     assert esc["estado"] == "simulada"  # DRY_RUN
-    assert res["cc"] == ["blanca.xuluc@allianz.com.mx", "penny.ortiz@allianz.com.mx"]
+    assert res["cc"] == ["blanca.xuluc@allianz.com.mx", "nelda.baqueiro@allianz.com.mx"]
 
 
 def test_otra_escalacion_tambien_pide_aprobacion_aunque_el_ticket_ya_este_autorizado(repo):

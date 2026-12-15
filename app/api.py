@@ -530,7 +530,7 @@ class DecisionIn(BaseModel):
 
 @app.post("/api/tickets-allianz/accion/{accion_id}/aprobar")
 def aprobar_accion(accion_id: int, body: DecisionIn, _=Depends(_auth)):
-    """Correos retenidos para el visto bueno de Ceci (escalación a Allianz con copia a Penny,
+    """Correos retenidos para el visto bueno de Ceci (escalación a Allianz con copia a Nelda,
     temas críticos): 'enviar' lo libera para el próximo despacho (con el borrador editado, si
     lo editó); 'descartar' no lo manda. De a una acción: aprobar una no aprueba las demás."""
     repo = _get_repo()
