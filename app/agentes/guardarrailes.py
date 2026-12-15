@@ -57,6 +57,9 @@ _RUIDO = [
     re.compile(r"Hola\s+HOLA@BABILONIA\.AI\s*,?", re.IGNORECASE),
     re.compile(r"Gracias,?\s+Allianz\s+Mexico\s+SA\s+Compan[ií]a\s+de\s+Seguros", re.IGNORECASE),
     re.compile(r"^\s*Internal\s*", re.IGNORECASE),
+    # Firmas automáticas de los celulares / Outlook móvil: se colaban como "la novedad" (t1162).
+    re.compile(r"(?:Obtener|Get)\s+Outlook\s+(?:para|for)\s+(?:iOS|Android)", re.IGNORECASE),
+    re.compile(r"(?:Enviado\s+desde\s+mi|Sent\s+from\s+my)\s+(?:iPhone|iPad|Android|Samsung|dispositivo)\w*", re.IGNORECASE),
 ]
 
 

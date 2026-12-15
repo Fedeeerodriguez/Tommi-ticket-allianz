@@ -65,6 +65,10 @@ WATI_API_URL = os.getenv("WATI_API_URL", "").rstrip("/")
 # Se acepta pegado con o sin "Bearer " (así viene en n8n como WATI_TOKEN); el cliente HTTP lo agrega.
 WATI_API_TOKEN = re.sub(r"^\s*bearer\s+", "", os.getenv("WATI_API_TOKEN", ""), flags=re.I).strip()
 CECI_WHATSAPP = os.getenv("CECI_WHATSAPP", "")                           # número fijo de Ceci (pendiente)
+# Equipo administrativo (capacitaciones, cursos, prórrogas): JSON {"anayansi": "+52…", "yanelli": "+52…",
+# "jimena": "+52…", "jose": "+52…"}. Ceci va por CECI_WHATSAPP. Sin el número de alguien, su aviso queda
+# 'pendiente_wati' (se ve en el panel) y no se manda a un número inventado.
+EQUIPO_ADMIN_WHATSAPP = os.getenv("EQUIPO_ADMIN_WHATSAPP", "")
 # Avisos de los dos motores: una plantilla por destinatario, creadas en WATI el
 # 20/10 (docs/TEXTOS_ETAPA2.md). Variables por NOMBRE (el despacho las arma):
 #   equipo  (asesor y Ceci): {{ticket}} {{cliente}} {{tramite}} {{mensaje}}

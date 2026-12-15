@@ -44,7 +44,8 @@ def test_la_reactivacion_es_interna_y_una_sola_por_periodo(repo, estado):
         despacho.despachar_pendientes(repo)
     a, = repo.listar_acciones(tk)
     assert (a["canal"], a["estado"]) == ("interno", "omitida") and not json.loads(a["payload"]).get("numero")
-    assert en_panel(repo) == [f"Reactivar ticket sin novedades hace 3+ días (estado {estado})."]
+    nota, = en_panel(repo)
+    assert nota.startswith("Ticket 1: sin novedades hace 3+ días") and nota.endswith("Hay que reactivarlo.")
 
 
 def test_con_una_novedad_la_nota_caduca_y_si_vuelve_a_callarse_hay_otra(repo):

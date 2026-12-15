@@ -86,7 +86,8 @@ TEXTOS_PROCESO: dict[tuple[str, str], dict[str, str]] = {
                    "Tienes hasta el {fecha}. Mándamelo por aquí y yo lo envío.",
     },
     ("tramite", "documentos_enviados"): {
-        "asesor": "Ticket {tk} · {cliente}{con_asunto}: le respondimos a Allianz, esperamos respuesta.",
+        # No decimos "le respondimos a Allianz": quien responde es el cliente (Ceci, t1116 y t1152).
+        "asesor": "Ticket {tk} · {cliente}{con_asunto}: el cliente respondió lo solicitado, esperamos respuesta de Allianz.",
         "cliente": "Hola {nombre}, ya le mandamos a Allianz lo de tu trámite{de_asunto}. Te aviso cuando respondan.",
     },
     ("tramite", "atendida"): {

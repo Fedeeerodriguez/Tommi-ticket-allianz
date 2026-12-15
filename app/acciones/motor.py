@@ -21,7 +21,7 @@ from app.agentes import guardarrailes
 from app.db import Repositorio
 from app.models import Clasificacion, Correo, TipoCorreo
 from app.tramites import Ruta, identificar_tramite, instrucciones_cliente
-from . import resumen
+from . import avisos_equipo, resumen
 
 _DIAS_RECORDATORIO = 2
 
@@ -116,6 +116,20 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
                                 f"Cliente: {ctx['cliente_nombre'] or '—'} · asunto: {correo.asunto}"})
         return _persistir(repo, ticket_id, plan)
 
+    # Capacitaciones, cursos y "te agregamos como observador": no son un trámite de un cliente. Van al equipo
+    # administrativo (o solo a Ceci), sin recordatorios ni seguimiento (Ceci, 02-12/12).
+    especial = avisos_equipo.clasificar(correo.asunto, correo.cuerpo_texto)
+    if especial:
+        plan = avisos_equipo.aviso_equipo(especial, correo.asunto, correo.cuerpo_texto, ticket.get("nro_ticket"))
+        _persistir(repo, ticket_id, plan)
+        try:
+            repo.actualizar_ticket(ticket_id, estado="resuelto")
+            repo.agregar_evento(ticket_id, None, "aviso_equipo",
+                                f"Correo de {especial}: se avisó al equipo administrativo, sin seguimiento.")
+        except Exception:  # noqa: BLE001
+            pass
+        return plan
+
     # Consulta de trámite (F): instruir al cliente (portal) o gestionar nosotros por mail.
     if clf.tipo == TipoCorreo.F_CONSULTA_PRODUCTO:
         return _plan_tramite(repo, ticket_id, ctx, correo, cliente_dest, asesor_dest)
@@ -166,11 +180,11 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
         plan.append({"tipo_accion": "recordatorio", "canal": "interno", "rol": "seguimiento",
                      "destinatario": None,
                      "programada_para": _mas_dias(_DIAS_RECORDATORIO),
-                     "mensaje": "Recordatorio: verificar si el cliente envió lo que pidió Allianz."})
+                     "mensaje": f"Recordatorio{_ref(ctx, correo)}: verificar si el cliente envió lo que pidió Allianz."})
     elif tipo == TipoCorreo.E_CC_CLIENTE:
         plan.append({"tipo_accion": "recordatorio", "canal": "interno", "rol": "seguimiento",
                      "destinatario": None, "programada_para": _mas_dias(_DIAS_RECORDATORIO),
-                     "mensaje": "Recordatorio: chequear si Allianz respondió la solicitud del cliente."})
+                     "mensaje": f"Recordatorio{_ref(ctx, correo)}: chequear si Allianz respondió la solicitud del cliente."})
     elif tipo == TipoCorreo.D_REENVIO_ASESOR:
         orq = _orquestar_allianz(ctx, correo)   # el cerebro redacta el cuerpo (asertivo) si hay LLM
         nota = orq.get("nota_asertividad")
@@ -183,7 +197,18 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
                      "nota_asertividad": nota})
         plan.append(_msg("avisar_asesor", "wati", "asesor", asesor_dest, ctx, numero=tel_asesor))
 
+    # Prórroga: además del asesor y el cliente, se entera Yanelli (Ceci, ticket 1156).
+    if avisos_equipo.hay_prorroga(correo.asunto, correo.cuerpo_texto):
+        plan += avisos_equipo.aviso_prorroga(correo.asunto, ticket.get("nro_ticket"))
+
     return _persistir(repo, ticket_id, plan)
+
+
+def _ref(ctx: dict, correo: Correo) -> str:
+    """' · ticket 123 · Cliente · asunto' para que la nota diga de qué ticket habla."""
+    partes = [f"ticket {ctx['nro_ticket']}" if ctx.get("nro_ticket") else None, ctx.get("cliente_nombre"),
+              (correo.asunto or "")[:100] or None]
+    return "".join(f" · {p}" for p in partes if p)
 
 
 def _historial_ticket(repo: Repositorio, ticket_id: int, limite: int = 8) -> list[dict]:
@@ -285,7 +310,7 @@ def _persistir(repo: Repositorio, ticket_id: int, plan: list[Optional[dict]]) ->
     for a in plan:
         repo.crear_accion(ticket_id, a["tipo_accion"], a["canal"],
                           {"rol": a.get("rol"), "destinatario": a.get("destinatario"),
-                           "numero": a.get("numero"), "mensaje": a.get("mensaje"),
+                           "numero": a.get("numero"), "para": a.get("para"), "mensaje": a.get("mensaje"),
                            "asunto": a.get("asunto"), "cuerpo": a.get("cuerpo"),
                            "nota_asertividad": a.get("nota_asertividad")},
                           a.get("programada_para"))
@@ -316,6 +341,41 @@ def es_nota_vigente(accion: dict, ticket: dict) -> bool:
     return creada is None or ultima is None or creada >= ultima
 
 
+# Etapas en las que el ticket ya terminó (aunque el estado viejo no se haya movido): no se reactiva.
+_ETAPAS_TERMINADAS = ("atendida", "poliza_emitida", "rechazado", "declinado", "cerrado_inactividad")
+
+
+def _ya_terminado(t: dict) -> bool:
+    if (t.get("etapa") or "") in _ETAPAS_TERMINADAS:
+        return True
+    # Capacitaciones y avisos al equipo: no tienen nada que reactivar.
+    return avisos_equipo.clasificar(t.get("asunto_hilo") or t.get("titulo_hilo")) is not None
+
+
+def texto_reactivacion(repo: Repositorio, t: dict, dias: int) -> str:
+    """La nota de seguimiento dice DE QUÉ se trata (Ceci: antes decía solo "sin novedades hace 3+ días"):
+    n° de ticket, cliente, asunto, póliza, a quién se espera y lo último que pasó en el hilo."""
+    from .mensajes_etapa import _asunto
+
+    asunto = _asunto(t.get("asunto_hilo") or t.get("titulo_hilo")) or ""
+    partes = [f"Ticket {t.get('nro_ticket') or '—'}"]
+    if t.get("cliente_nombre"):
+        partes.append(str(t["cliente_nombre"]))
+    if asunto:
+        partes.append(f"asunto: {asunto}")
+    if t.get("poliza"):
+        partes.append(f"póliza {t['poliza']}")
+    espera = {"esperando_allianz": "esperamos respuesta de Allianz", "esperando_cliente": "esperamos al cliente"}.get(
+        t.get("estado") or "", "")
+    cabeza = " · ".join(partes) + f": sin novedades hace {dias}+ días" + (f"; {espera}" if espera else "") + "."
+    try:
+        ultimo = [e for e in (repo.listar_eventos(t["id"]) or []) if e.get("resumen")][-1]["resumen"]
+        cabeza += f" Lo último: {str(ultimo)[:160]}"
+    except Exception:  # noqa: BLE001
+        pass
+    return cabeza + " Hay que reactivarlo."
+
+
 def escanear_inactividad(repo: Repositorio, dias: int = 3) -> list[dict]:
     """M7: tickets sin actividad hace > `dias` y no resueltos → una nota interna para el panel, UNA por cada
     período sin novedades. Devuelve las acciones encoladas. (No envía nada.)"""
@@ -323,7 +383,7 @@ def escanear_inactividad(repo: Repositorio, dias: int = 3) -> list[dict]:
     umbral = datetime.now(timezone.utc) - timedelta(days=dias)
     for t in repo.listar_tickets(limite=500, cobranza=False):
         estado = (t.get("estado") or "")
-        if estado in ("resuelto",) or _lo_maneja_motor_etapas(t):
+        if estado in ("resuelto",) or _lo_maneja_motor_etapas(t) or _ya_terminado(t):
             continue
         ts = _fecha(t.get("ultima_actividad"))
         if ts and ts < umbral:
@@ -333,8 +393,7 @@ def escanear_inactividad(repo: Repositorio, dias: int = 3) -> list[dict]:
                 continue
             aid = repo.crear_accion(t["id"], "reactivacion", "interno",
                                     {"rol": "seguimiento",
-                                     "mensaje": f"Reactivar ticket sin novedades hace {dias}+ días "
-                                                f"(estado {estado})."})
+                                     "mensaje": texto_reactivacion(repo, t, dias)})
             encoladas.append({"ticket_id": t["id"], "accion_id": aid, "rol": "seguimiento"})
     return encoladas
 

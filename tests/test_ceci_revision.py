@@ -1,0 +1,107 @@
+"""Fallas que encontró Ceci en la revisión de diciembre: capacitaciones, notas de reactivación sin contexto,
+avisos genéricos, firma del celular en el mensaje, y el pago confirmado tomado como pedido."""
+import json
+
+import pytest
+
+from app import config
+from app.acciones import avisos_equipo, resumen
+from app.acciones.motor import decidir_y_encolar, escanear_inactividad, texto_reactivacion
+from app.agentes import guardarrailes
+from app.clasificador.etapas import Etapa, _etapa_persona
+from app.db.repo import RepositorioSQLite
+from app.models import Clasificacion, Correo, TipoCorreo
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    for k, v in (("DRY_RUN", True), ("OPENAI_API_KEY", ""), ("API_TOKEN", "")):
+        monkeypatch.setattr(config, k, v)
+    monkeypatch.setattr(config, "EQUIPO_ADMIN_WHATSAPP", json.dumps({"Yanelli": "5511", "Jimena": "5522"}))
+    return RepositorioSQLite(str(tmp_path / "t.sqlite"))
+
+
+def correo(asunto, cuerpo="Hola, comparto la liga https://events.example/abc"):
+    return Correo(message_id="m1", remitente="integraciones@allianz.com.mx", remitente_dominio="allianz.com.mx", para=[], cc=[], asunto=asunto, cuerpo_texto=cuerpo)
+
+
+def encolar(repo, asunto, cuerpo="x", tipo=TipoCorreo.C_ALLIANZ_PIDE, **ticket):
+    tk = repo.crear_ticket({"nro_ticket": "99", "estado": "esperando_cliente", **ticket})
+    plan = decidir_y_encolar(repo, tk, repo.obtener_ticket(tk), Clasificacion(tipo=tipo, confianza=1.0, motivo="t"),
+                             {}, correo(asunto, cuerpo))
+    return tk, plan
+
+
+@pytest.mark.parametrize("asunto", ["Capacitación. Perfilador Patrimonial", "RE: Capacitación | Conoce OptiMaxx elite",
+                                    'Presentación "Casos reales OptiMaxx patrimonial"', "[EXT] Webinar de producto"])
+def test_capacitacion_va_al_equipo_y_a_ceci_sin_recordatorio(repo, asunto):
+    tk, plan = encolar(repo, asunto)
+    assert {a["tipo_accion"] for a in plan} == {"avisar_equipo", "avisar_ceci"}
+    assert sorted(a["para"] for a in plan) == ["Anayansi", "Ceci", "Jimena", "José".replace("é", "e"), "Yanelli"]
+    assert not any(a["rol"] in ("cliente", "asesor") or a["tipo_accion"] == "recordatorio" for a in plan)
+    # solo sale a quien tiene número; al resto no se le inventa uno
+    assert {a["para"]: a.get("numero") for a in plan if a["rol"] == "equipo"} == {
+        "Anayansi": None, "Yanelli": "5511", "Jimena": "5522", "Jose": None}
+    assert repo.obtener_ticket(tk)["estado"] == "resuelto"
+
+
+def test_acceso_a_rpg_va_solo_a_jimena(repo):
+    _, plan = encolar(repo, "ACCESO a RPG")
+    assert [(a["para"], a["numero"]) for a in plan] == [("Jimena", "5522")]
+
+
+def test_observador_va_solo_a_ceci(repo):
+    _, plan = encolar(repo, "[Allianz México Ticket-2701816] Sistema escribió un mensaje",
+                      "Se agregó como observador en la solicitud: 2701816")
+    assert [a["tipo_accion"] for a in plan] == ["avisar_ceci"] and "observador" in plan[0]["mensaje"]
+
+
+def test_un_tramite_normal_no_se_desvia(repo):
+    _, plan = encolar(repo, "[Allianz México Ticket-1] Allianz escribió un mensaje", "Necesitamos el curso de vida",
+                      tipo=TipoCorreo.A_RESPUESTA_TICKET)
+    assert avisos_equipo.clasificar("[Allianz México Ticket-1] Allianz escribió un mensaje") is None
+    assert not any(a["tipo_accion"] in ("avisar_equipo",) for a in plan)
+
+
+def test_prorroga_avisa_tambien_a_yanelli(repo):
+    _, plan = encolar(repo, "Solicitud de prórroga PLU3-380660", "Se concede prórroga", tipo=TipoCorreo.A_RESPUESTA_TICKET)
+    assert ("Yanelli", "5511") in [(a.get("para"), a.get("numero")) for a in plan]
+
+
+def test_la_nota_de_reactivacion_dice_de_que_se_trata(repo):
+    tk = repo.crear_ticket({"nro_ticket": "2701", "estado": "esperando_allianz", "cliente_nombre": "Ana Pérez",
+                            "poliza": "PLU3-123", "asunto_hilo": "[EXT] Cambio de beneficiario"})
+    repo.agregar_evento(tk, None, "correo", "Allianz pidió la carta firmada")
+    nota = texto_reactivacion(repo, repo.obtener_ticket(tk), 3)
+    for dato in ("2701", "Ana Pérez", "Cambio de beneficiario", "PLU3-123", "esperamos respuesta de Allianz",
+                 "Allianz pidió la carta firmada"):
+        assert dato in nota
+
+
+def test_no_se_reactiva_lo_terminado_ni_las_capacitaciones(repo):
+    repo.crear_ticket({"nro_ticket": "1", "estado": "esperando_cliente", "etapa": "atendida"})
+    repo.crear_ticket({"nro_ticket": "2", "estado": "esperando_cliente", "asunto_hilo": "Capacitación. Perfilador"})
+    repo.conn.execute("update tickets set ultima_actividad=datetime('now','-9 days')")
+    repo.conn.commit()
+    assert escanear_inactividad(repo, dias=3) == []
+
+
+def test_sin_pedido_concreto_al_cliente_no_se_le_escribe_relleno():
+    assert resumen.generar("cliente", {"tipo": "C_allianz_pide"}) is None
+
+
+def test_el_aviso_al_asesor_sin_n_de_ticket_no_dice_ticket_raya():
+    t = resumen._plantilla("asesor", {"cliente_nombre": "Ana Pérez", "asunto": "Cambio de beneficiario"})
+    assert "—" not in t and "Ana Pérez" in t and "Cambio de beneficiario" in t
+
+
+def test_la_firma_del_celular_no_es_la_novedad():
+    limpio = guardarrailes.limpiar_mensaje_allianz("Adjunto las cartas.\nObtener Outlook para iOS")
+    assert "Outlook" not in limpio and "cartas" in limpio
+
+
+def test_pago_acreditado_no_es_un_requerimiento():
+    msg = "Estimado cliente, Se le confirma que su pago por $ 15,000.00 pesos del día 25/11/2026 se encuentra acreditado a su póliza"
+    assert _etapa_persona(msg, "allianz")[0] == Etapa.ATENDIDA
+    # con un pedido explícito en el mismo correo sigue siendo requerimiento
+    assert _etapa_persona(msg + ". Favor de enviar su estado de cuenta", "allianz")[0] == Etapa.REQUERIMIENTO
