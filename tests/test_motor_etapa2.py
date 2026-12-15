@@ -417,7 +417,7 @@ def test_tramite_completo_siempre_con_ticket_cliente_y_asunto(repo):
     assert repo.obtener_ticket(tk)["estado"] == "esperando_cliente"
 
     r3 = correr(repo, tk, T3, 3, remitente=CALLCENTER, ahora=LUNES + timedelta(hours=4))
-    assert "le respondimos a Allianz" in next(a for a in r3["plan"] if a["rol"] == "asesor")["mensaje"]
+    assert "el cliente respondió lo solicitado" in next(a for a in r3["plan"] if a["rol"] == "asesor")["mensaje"]
     assert set(vivos(repo, tk)) == {"esperando_allianz"}
 
     r4 = correr(repo, tk, T4, 4, remitente=CALLCENTER, ahora=LUNES + timedelta(days=1))

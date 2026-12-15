@@ -163,6 +163,12 @@ _RE_PIDE = re.compile(
     r"requerimos|es\s+necesario\s+(?:que\s+)?(?:env|adjunt|present)|"
     r"(?:tiene|cuenta\s+con)\s+\d+\s+d[ií]as|quedamos\s+(?:a\s+la\s+espera|atentos\s+a\s+su)|"
     r"no\s+(?:incluye|viene\s+adjunt|coincide)", re.I)
+_RE_PAGO_CONFIRMADO = re.compile(
+    r"se\s+le\s+confirma\s+que\s+su\s+(?:pago|dep[oó]sito)|"
+    r"(?:pago|dep[oó]sito)\s+(?:[^.\n]{0,80}?)(?:se\s+encuentra\s+)?(?:acreditad|aplicad)", re.I)
+_RE_PIDE_EXPLICITO = re.compile(
+    r"favor\s+de\s+(?:enviar|proporcionar|anexar|adjuntar|remitir|completar|firmar)|"
+    r"le\s+(?:pedimos|solicitamos)|nos\s+(?:env[ií]e|proporcione)|env[ií]enos|requerimos", re.I)
 _RE_PLAZO = re.compile(
     r"(?:tiene|cuenta\s+con|plazo\s+de|dispone\s+de)\s+(\d+)\s+(d[ií]as?|horas?)(\s+h[aá]biles)?", re.I)
 _RE_BRINDAR_RESPUESTA = re.compile(r"brindar\s+respuesta|dar\s+respuesta|su\s+apoyo\s+para\s+responder", re.I)
@@ -338,6 +344,10 @@ def _etapa_persona(msg: str, actor_tipo: str) -> tuple[Etapa, str]:
     if _afirmado(_RE_AUTORIZADO, p):
         return Etapa.AUTORIZADO, "autorizado"
     pide = bool(_RE_PIDE.search(p))
+    # "Se le confirma que su pago … se encuentra acreditado": Allianz avisa, no pide nada (ticket 466, Ceci lo
+    # marcó mala). Solo si no hay un pedido explícito en el mismo mensaje.
+    if _RE_PAGO_CONFIRMADO.search(p) and not _RE_PIDE_EXPLICITO.search(p):
+        return Etapa.ATENDIDA, "Allianz confirma que el pago quedó acreditado"
     if actor_tipo in ("propio", "externo", "ejecutiva") and not pide:
         return Etapa.DOCUMENTOS_ENVIADOS, f"mensaje de nuestro lado ({actor_tipo})"
     if _RE_ENVIO.search(p) and not pide:

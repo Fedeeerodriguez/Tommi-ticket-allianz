@@ -23,7 +23,10 @@ def _plantilla(rol: str, ctx: dict) -> str:
         # Al asesor se le habla como asesor (antes recibía el texto del cliente: "tu trámite").
         autor = ctx.get("autor_mensaje_allianz")
         quien = f" ({autor} escribió en Allianz)" if autor else ""
-        return f"Novedad en el ticket {tk or '—'}{quien}. Revisá el detalle en el panel de seguimiento."
+        # Sin n.° de ticket no se escribe "ticket —": se identifica por cliente o asunto.
+        ident = " · ".join(str(x) for x in (f"Ticket {tk}" if tk else None, ctx.get("cliente_nombre"),
+                                           (ctx.get("asunto") or "")[:100] or None) if x) or "Un ticket"
+        return f"{ident}: novedad en Allianz{quien}. Revisá el detalle en el panel de seguimiento."
     if tipo == "A_respuesta_ticket":
         return f"{hola}Allianz respondió sobre tu trámite{ref}. Te dejamos el detalle y cualquier cosa te acompañamos. 💛"
     if tipo == "B_acuse_ticket":
@@ -55,6 +58,8 @@ def generar(rol: str, ctx: dict) -> Optional[str]:
             return texto
     except Exception as ex:  # noqa: BLE001
         log.warning("agente redactor no disponible, uso plantilla: %s", ex)
-    if rol == "cliente" and ctx.get("tipo") == "A_respuesta_ticket":
+    # "Allianz necesita un dato/documento" sin decir cuál (o "Allianz respondió" sin el contenido) es relleno:
+    # Ceci lo calificó mala (t1098). Si no hay nada concreto, al cliente no se le escribe.
+    if rol == "cliente" and ctx.get("tipo") in ("A_respuesta_ticket", "C_allianz_pide"):
         return None
     return _plantilla(rol, ctx)
