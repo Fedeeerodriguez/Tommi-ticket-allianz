@@ -6,7 +6,7 @@ pocos segundos): no hace falta exponer un webhook público.
 Qué le llega (cada cosa una sola vez, a todos los chats de TELEGRAM_CECI_CHAT_ID):
   - la guía de aportación del proceso corto (tabla `aprobaciones`);
   - los correos retenidos para su visto bueno (acciones `pendiente_ceci`): la escalación a Allianz con copia a
-    la ejecutiva y a Penny, los trámites que se abren con la solicitud firmada, las instrucciones al cliente…
+    la ejecutiva y a Nelda, los trámites que se abren con la solicitud firmada, las instrucciones al cliente…
 
 Cada mensaje trae tres botones (Ceci, 17/11; Fede, 01/12):
   - ✅ Autorizar → sale tal cual.

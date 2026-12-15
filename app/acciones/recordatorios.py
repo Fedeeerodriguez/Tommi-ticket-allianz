@@ -56,7 +56,7 @@ def _ctx(ticket: dict, rec: dict) -> dict:
 
 
 def copias_escalacion(ticket: dict) -> list[str]:
-    """La ejecutiva del producto + Penny (ESCALA_CC), sin repetir (Ceci, 17/11)."""
+    """La ejecutiva del producto + Nelda (ESCALA_CC), sin repetir (Ceci, 17/11)."""
     out: list[str] = []
     for c in [config.ejecutivo_de(ticket.get("producto")), *config.ESCALA_CC]:
         if c and c.lower() not in [x.lower() for x in out]:

@@ -57,7 +57,7 @@ x-common-env: &common-env
   RESUMEN_EQUIPO_EMAIL: ${RESUMEN_EQUIPO_EMAIL:-}
   RESUMEN_HORA_MX: ${RESUMEN_HORA_MX:-9}
   # --- Allianz: ejecutivas y buzones automáticos ---
-  EJECUTIVAS_ALLIANZ: ${EJECUTIVAS_ALLIANZ:-PENNY YAMILI ORTIZ,BLANCA ISABEL XULUC}
+  EJECUTIVAS_ALLIANZ: ${EJECUTIVAS_ALLIANZ:-PENNY YAMILI ORTIZ,BLANCA ISABEL XULUC,NELDA ROSA BAQUEIRO GOMEZ}
   ALLIANZ_BUZONES_AVISOS: ${ALLIANZ_BUZONES_AVISOS:-aviso.electronico,notificaciones.optimaxx,comunicados.agentes}
   COBRANZA_AVISOS: ${COBRANZA_AVISOS:-true}
   # resumen = un WhatsApp por día a cada asesor + correo a Ceci y Yans; aviso = uno por cada correo.
@@ -76,7 +76,7 @@ x-common-env: &common-env
   MOTOR_ETAPAS_PROCESOS: ${MOTOR_ETAPAS_PROCESOS:-largo}
   MOTOR_ETAPAS_ROLES: ${MOTOR_ETAPAS_ROLES:-ceci,asesor,cliente}
   ESCALAR_A_ALLIANZ: ${ESCALAR_A_ALLIANZ:-false}
-  ESCALA_CC: ${ESCALA_CC:-penny.ortiz@allianz.com.mx}
+  ESCALA_CC: ${ESCALA_CC:-nelda.baqueiro@allianz.com.mx}
   EJECUTIVOS_ALLIANZ: ${EJECUTIVOS_ALLIANZ:-}
   FIRMA_ESCALACION: ${FIRMA_ESCALACION:-Cecilia Cansino}
   AVISOS_EN_FERIADOS: ${AVISOS_EN_FERIADOS:-true}

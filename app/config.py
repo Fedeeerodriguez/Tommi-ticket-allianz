@@ -55,7 +55,7 @@ ALLIANZ_DEST = os.getenv("ALLIANZ_DEST", "")
 ALLIANZ_DOMINIOS = _csv("ALLIANZ_DOMINIOS", "allianz.com,allianz.com.mx")
 # Ejecutivas comerciales de Allianz que trabajan de NUESTRO lado (reenvían tickets, suben documentos).
 # Tal como aparecen en el asunto "<NOMBRE> escribió un mensaje" (se compara sin mayúsculas).
-EJECUTIVAS_ALLIANZ = _csv("EJECUTIVAS_ALLIANZ", "PENNY YAMILI ORTIZ,BLANCA ISABEL XULUC")
+EJECUTIVAS_ALLIANZ = _csv("EJECUTIVAS_ALLIANZ", "PENNY YAMILI ORTIZ,BLANCA ISABEL XULUC,NELDA ROSA BAQUEIRO GOMEZ")
 # Directorio Allianz por tipo de trámite (JSON: {"cambio_conducto_cobro": "cliente.optimax@..."}).
 # Pendiente la página de Allianz "trámite-por-trámite". Si un trámite no está acá, cae a ALLIANZ_DEST.
 ALLIANZ_DIRECTORIO = os.getenv("ALLIANZ_DIRECTORIO", "")
@@ -204,10 +204,10 @@ ESCALAR_A_ALLIANZ = _bool("ESCALAR_A_ALLIANZ", "false")
 RECORDATORIO_HORAS_HABILES = int(os.getenv("RECORDATORIO_HORAS_HABILES", "72"))
 ESCALA_HORAS_HABILES = int(os.getenv("ESCALA_HORAS_HABILES", "24"))
 # Copia del correo de escalación a Allianz (cuando Allianz no responde): la ejecutiva del producto
-# (EJECUTIVOS_ALLIANZ) + Penny, la ejecutiva principal (Ceci, 17/11). Siempre con aprobación previa de Ceci.
-ESCALA_CC = _csv("ESCALA_CC", "penny.ortiz@allianz.com.mx")
+# (EJECUTIVOS_ALLIANZ) + Nelda Baqueiro, la ejecutiva principal (desde el 14/12; antes Penny). Siempre con aprobación previa de Ceci.
+ESCALA_CC = _csv("ESCALA_CC", "nelda.baqueiro@allianz.com.mx")
 # Ejecutivo de Allianz por producto (directorio que pasó Ceci el 17/11). Los trámites que abrimos van con copia
-# a este ejecutivo (sin Penny); la escalación, a este + ESCALA_CC. JSON {"PRODUCTO": "correo"} para cambiarlo.
+# a este ejecutivo (sin ESCALA_CC); la escalación, a este + ESCALA_CC. JSON {"PRODUCTO": "correo"} para cambiarlo.
 EJECUTIVOS_ALLIANZ_DEFAULT = {
     "SVIP": "jose.monterrosa@allianz.com.mx",      # Elite — Alberto Monterrosa ("Beto")
     "OPPT": "jose.monterrosa@allianz.com.mx",      # Patrimonial — Alberto Monterrosa
@@ -215,7 +215,7 @@ EJECUTIVOS_ALLIANZ_DEFAULT = {
     "GMLI": "blanca.xuluc@allianz.com.mx",
     "SIMPLE": "blanca.xuluc@allianz.com.mx",       # Allianz Simple — Blanca Xuluc
     "AUTO": "nelda.baqueiro@allianz.com.mx",       # Auto — Nelda Baqueiro
-    "VIPP": "penny.ortiz@allianz.com.mx",          # Vida / Protección — Penny Ortiz
+    "VIPP": "nelda.baqueiro@allianz.com.mx",          # Vida / Protección — Nelda Baqueiro (antes Penny)
 }
 EJECUTIVOS_ALLIANZ = os.getenv("EJECUTIVOS_ALLIANZ", "")
 # Trámites que el cliente pide por correo (Ceci, 17/11): a Servicio al Cliente de su producto, con copia a

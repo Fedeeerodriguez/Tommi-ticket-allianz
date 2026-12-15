@@ -84,7 +84,7 @@ def _escalacion(repo):
     tk = repo.crear_ticket({"nro_ticket": "2576612", "estado": "esperando_allianz", "cliente_nombre": "HORTENCIA",
                             "producto": "GMMI"})
     aid = repo.crear_accion(tk, "escalar_allianz", "email", {
-        "rol": "allianz", "destinatario": None, "cc": ["blanca.xuluc@allianz.com.mx", "penny.ortiz@allianz.com.mx"],
+        "rol": "allianz", "destinatario": None, "cc": ["blanca.xuluc@allianz.com.mx", "nelda.baqueiro@allianz.com.mx"],
         "cuerpo": "Buen día,\n\nDamos seguimiento…\n\nQuedamos atentos.\nCecilia Cansino\nBabilonia",
         "mensaje": "Escalación", "requiere_visto_bueno": True, "etapa": "escalado_esperando_allianz"})
     repo.actualizar_accion(aid, "pendiente_ceci", {"motivo": "visto bueno"})
@@ -96,7 +96,7 @@ def test_el_correo_retenido_le_llega_con_copias_y_se_autoriza(repo, bot):
     assert telegram.enviar_acciones(repo, bot) == 1
     assert telegram.enviar_acciones(repo, bot) == 0                     # no se manda dos veces
     msg = bot.de("sendMessage")[0]
-    assert "Copia: blanca.xuluc@allianz.com.mx, penny.ortiz@allianz.com.mx" in msg["text"]
+    assert "Copia: blanca.xuluc@allianz.com.mx, nelda.baqueiro@allianz.com.mx" in msg["text"]
     assert [b["callback_data"] for b in msg["reply_markup"]["inline_keyboard"][0]] == [f"aa:{aid}", f"am:{aid}"]
     bot.updates = [boton(1, f"aa:{aid}")]
     r = telegram.procesar_updates(repo, bot)

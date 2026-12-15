@@ -82,7 +82,7 @@ def destino(tramite: str) -> str:
 
 
 def copias(poliza: str) -> list[str]:
-    """Copia al ejecutivo de Allianz del producto, sin Penny (Ceci, 17/11: Penny va solo en las escalaciones)."""
+    """Copia al ejecutivo de Allianz del producto, sin ESCALA_CC (Ceci, 17/11: va solo en las escalaciones)."""
     producto = "".join(ch for ch in (poliza or "").upper() if ch.isalnum())[:4]
     ejecutivo = config.ejecutivo_de(producto)
     return [ejecutivo] if ejecutivo else []

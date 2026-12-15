@@ -136,7 +136,7 @@ Salen solo de lunes a viernes de 9 a 19 h (CDMX), sin feriados, y una sola vez c
 | 1 día hábil después, sigue sin llegar | Asesor | Ticket 2576612 · Hortencia Prueba Gama: el cliente todavía no manda lo que pidió Allianz (la carta laboral firmada). Si vence el plazo, Allianz rechaza el ticket. Contacta al cliente. |
 | 1 día hábil después, sigue sin llegar | Ceci | Ticket 2576612 · Hortencia Prueba Gama: el cliente todavía no manda lo que pidió Allianz (la carta laboral firmada). Si vence el plazo, Allianz rechaza el ticket. |
 | Mandamos lo pedido y Allianz no responde en 3 días hábiles | Ceci | Ticket 2576612 · Hortencia Prueba Gama: Allianz no responde desde que mandamos los documentos (26/10). Si sigue sin responder, se escala con copia a la ejecutiva. |
-| 1 día hábil después, Allianz sigue sin responder | Ceci | Ticket 2576612 · Hortencia Prueba Gama: Allianz sigue sin responder. Dejé listo un correo en el hilo con copia a penny.ortiz@allianz.com.mx para que lo apruebes. |
+| 1 día hábil después, Allianz sigue sin responder | Ceci | Ticket 2576612 · Hortencia Prueba Gama: Allianz sigue sin responder. Dejé listo un correo en el hilo con copia a nelda.baqueiro@allianz.com.mx para que lo apruebes. |
 
 **Correo de escalación a Allianz** (en el hilo del ticket, con copia a la ejecutiva; **queda para que Ceci lo apruebe**, uno por uno):
 
