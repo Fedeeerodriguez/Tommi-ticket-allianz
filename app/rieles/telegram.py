@@ -31,6 +31,7 @@ from app import config
 from app.acciones import aprobaciones, mensajes_etapa
 from app.acciones.criticas import borrador_retenido
 from app.db import Repositorio
+from app.envio import interruptor
 
 log = logging.getLogger(__name__)
 
@@ -87,11 +88,27 @@ def _clave_de_mensaje(repo: Repositorio, chat: str, mid) -> Optional[str]:
 
 def _enviar_a_todos(repo: Repositorio, clave: str, texto: str, botones: dict, enviar: Transporte) -> list:
     enviados = []
+    errores = []
     for chat in _chats():
-        msg = enviar("sendMessage", {"chat_id": chat, "text": texto[:4000], "reply_markup": botones})
-        enviados.append((chat, str((msg or {}).get("message_id") or "")))
-    _guardar_msgs(repo, clave, enviados)
+        try:
+            msg = enviar("sendMessage", {"chat_id": chat, "text": texto[:4000], "reply_markup": botones})
+            mid = str((msg or {}).get("message_id") or "")
+            if mid:
+                enviados.append((chat, mid))
+                # Se guarda al vuelo tras cada chat: si el segundo chat falla, el primero no se spamea en el próximo ciclo.
+                _guardar_msgs(repo, clave, enviados)
+        except Exception as ex:  # noqa: BLE001
+            errores.append((chat, ex))
+            log.exception("telegram: no pude mandar %s al chat %s", clave, chat)
+    if not enviados and errores:
+        raise errores[0][1]
     return enviados
+
+
+def _leyenda_autorizacion(repo: Repositorio, prefijo: str, real_texto: str) -> str:
+    if not interruptor.es_real(repo, "tickets"):
+        return f"{prefijo} (modo simulación: no sale hasta activar el envío real)."
+    return f"{prefijo}: {real_texto}"
 
 
 def cerrar(repo: Repositorio, clave: str, leyenda: str, transporte: Optional[Transporte] = None,
@@ -200,8 +217,9 @@ def enviar_aprobacion(repo: Repositorio, ap: dict, transporte: Optional[Transpor
     enviar = transporte or _http
     ticket = repo.obtener_ticket(ap["ticket_id"]) or {}
     enviados = _enviar_a_todos(repo, f"ap:{ap['id']}", texto_mensaje(ap, ticket), _botones(ap), enviar)
-    mid = enviados[0][1] if enviados else ""
-    repo.actualizar_aprobacion(ap["id"], telegram_chat_id=_chat_ceci(), telegram_msg_id=mid)
+    chat_ok, mid = enviados[0] if enviados else (_chat_ceci(), "")
+    if mid:
+        repo.actualizar_aprobacion(ap["id"], telegram_chat_id=chat_ok, telegram_msg_id=mid)
     return mid
 
 
@@ -341,8 +359,8 @@ def _boton(repo: Repositorio, cq: dict, enviar: Transporte, chat: str) -> dict:
     enviar("answerCallbackQuery", {"callback_query_id": cq["id"], "text": res["motivo"][:190],
                                    "show_alert": not res["ok"]})
     if res["ok"] and ap and accion in ("ap", "de"):
-        leyenda = ("✅ Autorizada: ya salió al cliente y al asesor." if accion == "ap"
-                   else "🚫 No enviada: no se mandó nada.")
+        leyenda = (_leyenda_autorizacion(repo, "✅ Autorizada", "sale al cliente y al asesor en unos minutos.")
+                   if accion == "ap" else "🚫 No enviada: no se mandó nada.")
         cerrar(repo, f"ap:{ap['id']}", leyenda, enviar, ap)
     elif ap and res.get("version", 0) > int(ap.get("version") or 1):  # se completó con datos del ticket
         cerrar(repo, f"ap:{ap['id']}", f"✏️ Reemplazada por la versión {res['version']} (abajo).", enviar, ap)
@@ -366,7 +384,8 @@ def _boton_accion(repo: Repositorio, accion: str, resto: str, por: str, chat: st
         return res
     res = autorizar_accion(repo, accion_id, por)
     if res["ok"]:
-        cerrar(repo, f"ac:{accion_id}", "✅ Autorizado: sale en unos minutos.", enviar)
+        cerrar(repo, f"ac:{accion_id}",
+               _leyenda_autorizacion(repo, "✅ Autorizado", "sale en unos minutos."), enviar)
     return res
 
 
@@ -388,7 +407,9 @@ def _aplicar_texto(repo: Repositorio, clave: str, msg: dict, enviar: Transporte,
         accion_id = int(resto.split(":")[0])
         res = autorizar_accion(repo, accion_id, por, texto)
         if res["ok"]:
-            cerrar(repo, f"ac:{accion_id}", "✏️ Modificado y autorizado: sale con tu texto en unos minutos.", enviar)
+            cerrar(repo, f"ac:{accion_id}",
+                   _leyenda_autorizacion(repo, "✏️ Modificado y autorizado", "sale con tu texto en unos minutos."),
+                   enviar)
         else:
             enviar("sendMessage", {"chat_id": chat, "reply_to_message_id": msg["message_id"], "text": res["motivo"]})
         return res
@@ -407,7 +428,9 @@ def _aplicar_texto(repo: Repositorio, clave: str, msg: dict, enviar: Transporte,
         return res
     res = aprobaciones.aprobar(repo, ap["id"], por, texto_libre=texto)   # el texto completo de Ceci
     if res["ok"]:
-        cerrar(repo, f"ap:{ap['id']}", "✏️ Modificada y autorizada: le salió tu texto al cliente.", enviar, ap)
+        cerrar(repo, f"ap:{ap['id']}",
+               _leyenda_autorizacion(repo, "✏️ Modificada y autorizada", "sale tu texto al cliente en unos minutos."),
+               enviar, ap)
     else:
         enviar("sendMessage", {"chat_id": chat, "reply_to_message_id": msg["message_id"], "text": res["motivo"]})
     return res

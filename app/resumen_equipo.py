@@ -34,15 +34,31 @@ MOTIVOS = {
     "guia_por_aprobar": "guía de aportación por aprobar",
     "solicitud_tommy": "el cliente pidió un trámite",
     "sin_novedades": "sin novedades, hay que reactivarlo",
+    "envio_fallido": "envío fallido (revisar y reintentar)",
 }
 
 
 def pendientes_ceci(repo: Repositorio) -> list[dict]:
-    """Tickets que necesitan a Ceci (mismo criterio que el panel)."""
-    from app.api import motivos_para_ceci
+    """Tickets que necesitan a Ceci (mismo criterio que el panel, cargados en lote sin N+1)."""
+    from app.api import _formatear_guia, motivos_para_ceci, precargar_lote
+    tickets = repo.listar_tickets(limite=500, cobranza=False)
+    lote = precargar_lote(repo, [t["id"] for t in tickets]) if hasattr(repo, "listar_acciones_por_tickets") else None
     salida = []
-    for t in repo.listar_tickets(limite=500, cobranza=False):
-        motivos = motivos_para_ceci(repo, t)
+    for t in tickets:
+        tid = t["id"]
+        if lote is not None:
+            aps = lote["aprobaciones"].get(tid, [])
+            recs = lote["recordatorios"].get(tid, [])
+            motivos = motivos_para_ceci(
+                repo, t,
+                guia=_formatear_guia(aps[0]) if aps else None,
+                acciones=lote["acciones"].get(tid, []),
+                eventos=lote["eventos"].get(tid, []),
+                avisos=lote["avisos"].get(tid, []),
+                recordatorios_escalados=[r for r in recs if r.get("estado") == "escalado"],
+            )
+        else:
+            motivos = motivos_para_ceci(repo, t)
         if motivos:
             salida.append({**t, "_motivos": motivos})
     return salida

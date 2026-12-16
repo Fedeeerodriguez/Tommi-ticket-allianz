@@ -41,9 +41,10 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import config
+from app import config, vigia
 from app.acciones.mensajes_etapa import (
     ETIQUETAS, FALTA_COMPLETAR, NOMBRES_CAMPOS, campos_guia, etiqueta, faltan_del_ticket,
     faltan_en_guia,
@@ -52,7 +53,13 @@ from app.acciones.motor import es_nota_vigente
 from app.acciones.motor_etapas import RANGO, _parse_ts
 from app.db import get_repo
 
-app = FastAPI(title="Ticket Allianz Seguimiento API", version="1.0")
+app = FastAPI(
+    title="Ticket Allianz Seguimiento API",
+    version="1.0",
+    docs_url="/docs" if config.API_SIN_AUTH else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if config.API_SIN_AUTH else None,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS or ["*"],
@@ -166,6 +173,71 @@ def health():
     return {"ok": True, "servicio": "ticket-allianz-seguimiento"}
 
 
+@app.get("/api/health/listo")
+def health_listo():
+    """Chequeo profundo para monitor externo (UptimeRobot / EasyPanel): valida conectividad con la DB
+    y que el intake no esté caído más allá del doble del umbral del vigía."""
+    try:
+        repo = _get_repo()
+        raw_ok = repo.leer_valor(vigia.CLAVE_OK)
+    except Exception as ex:  # noqa: BLE001
+        return JSONResponse(status_code=503, content={"ok": False, "db_ok": False, "error": str(ex)[:160]})
+    ultimo = _parse_ts(raw_ok) if raw_ok else None
+    umbral_min = max(config.INTAKE_ALERTA_MIN * 2, 60)
+    if ultimo is None:
+        return {"ok": True, "db_ok": True, "intake_estado": "sin_datos", "intake_ultimo_ok": None}
+    minutos = round((datetime.now(timezone.utc) - ultimo).total_seconds() / 60, 1)
+    sano = minutos <= umbral_min
+    cuerpo = {"ok": sano, "db_ok": True, "intake_estado": "ok" if sano else "atrasado",
+              "intake_ultimo_ok": ultimo.isoformat(), "intake_minutos": minutos, "umbral_min": umbral_min}
+    return cuerpo if sano else JSONResponse(status_code=503, content=cuerpo)
+
+
+def _formatear_guia(ap: dict) -> dict:
+    datos = ap.get("datos") or {}
+    return {"id": ap["id"], "version": ap.get("version"), "texto": ap.get("texto"),
+            "por_telegram": bool(ap.get("telegram_msg_id")),
+            "monto": datos.get("monto") or "", "datos_deposito": datos.get("datos_deposito") or "",
+            # Lo que Ceci completa o confirma en esta guía (depende del producto).
+            "campos": [{"clave": k, "nombre": NOMBRES_CAMPOS[k], "valor": datos.get(k) or ""}
+                       for k in campos_guia(datos)],
+            "faltan": faltan_en_guia(datos),
+            "faltan_del_ticket": faltan_del_ticket(datos),  # póliza/ticket/nombre: bloquean la aprobación
+            "falta_completar": FALTA_COMPLETAR in (ap.get("texto") or "")}
+
+
+def _formatear_correo(c: Optional[dict]) -> Optional[dict]:
+    if not c:
+        return None
+    return {"remitente": c.get("remitente"), "asunto": c.get("asunto"),
+            "cuerpo": c.get("cuerpo_texto"), "fecha": c.get("fecha")}
+
+
+def _proximo_de_lista(recordatorios: list[dict]) -> Optional[dict]:
+    prox = None
+    for r in recordatorios:
+        if r.get("estado") != "activo":
+            continue
+        cuando, que = (r.get("escala_en"), "escala") if r.get("recordado_en") else (r.get("vence_en"), "recuerda")
+        if cuando and (prox is None or str(cuando) < str(prox["cuando"])):
+            prox = {"cuando": cuando, "que": que, "motivo": r.get("motivo"), "a_quien": r.get("destinatarios")}
+    return prox
+
+
+def precargar_lote(repo, ticket_ids: list[int]) -> dict:
+    """Trae en bloque acciones, eventos, avisos, recordatorios, aprobaciones y último correo (evita N+1)."""
+    if not ticket_ids:
+        return {"acciones": {}, "eventos": {}, "avisos": {}, "recordatorios": {}, "aprobaciones": {}, "correos": {}}
+    return {
+        "acciones": _seguro(lambda: repo.listar_acciones_por_tickets(ticket_ids), {}),
+        "eventos": _seguro(lambda: repo.listar_eventos_por_tickets(ticket_ids), {}),
+        "avisos": _seguro(lambda: repo.listar_avisos_por_tickets(ticket_ids), {}),
+        "recordatorios": _seguro(lambda: repo.listar_recordatorios_por_tickets(ticket_ids, estados=["activo", "escalado"]), {}),
+        "aprobaciones": _seguro(lambda: repo.listar_aprobaciones_por_tickets(ticket_ids, estados=["pendiente"]), {}),
+        "correos": _seguro(lambda: repo.ultimos_correos_por_tickets(ticket_ids), {}),
+    }
+
+
 @app.get("/api/tickets-allianz")
 def listar(filtro: Optional[str] = None, _=Depends(_auth)):
     """`filtro=para_ceci` → solo lo que necesita a Ceci (aunque el ticket esté cerrado): revisar,
@@ -175,17 +247,31 @@ def listar(filtro: Optional[str] = None, _=Depends(_auth)):
     repo = _get_repo()
     para_ceci = filtro == "para_ceci"
     cobranza = filtro == "cobranza"
-    tickets = []
     n_cobranzas = repo.contar_cobranzas(datetime.now(timezone.utc) - timedelta(days=COBRANZA_DIAS_PANEL))
     # Cobranza y tickets se listan por separado: con integraciones@ la cobranza llega en ráfagas (585 el
     # 08/11) y, mezclada, dejaba a los tickets fuera de los 500 más recientes.
+    candidatos = []
     for t in repo.listar_tickets(limite=500, cobranza=cobranza):
         if cobranza and not cobranza_reciente(t):
             continue
         if not (para_ceci or cobranza) and (t.get("estado") or "") == "resuelto":
-            continue  # antes de calcular los motivos: son varias consultas por ticket
-        t["_guia"] = guia_pendiente(repo, t["id"])
-        t["_para_ceci"] = motivos_para_ceci(repo, t, guia=t["_guia"])
+            continue
+        candidatos.append(t)
+
+    lote = precargar_lote(repo, [t["id"] for t in candidatos])
+    tickets = []
+    for t in candidatos:
+        tid = t["id"]
+        aps = lote["aprobaciones"].get(tid, [])
+        t["_guia"] = _formatear_guia(aps[0]) if aps else None
+        recs = lote["recordatorios"].get(tid, [])
+        t["_para_ceci"] = motivos_para_ceci(
+            repo, t, guia=t["_guia"],
+            acciones=lote["acciones"].get(tid, []),
+            eventos=lote["eventos"].get(tid, []),
+            avisos=lote["avisos"].get(tid, []),
+            recordatorios_escalados=[r for r in recs if r.get("estado") == "escalado"],
+        )
         if para_ceci and not t["_para_ceci"]:
             continue
         tickets.append(t)
@@ -196,8 +282,9 @@ def listar(filtro: Optional[str] = None, _=Depends(_auth)):
 
     items = []
     for t in tickets:
+        tid = t["id"]
         acc = []
-        todas = repo.listar_acciones(ticket_id=t["id"])
+        todas = lote["acciones"].get(tid, [])
         notas = set() if cobranza else notas_a_mostrar(todas, t)
         for a in todas:
             if a.get("estado") not in _VIVOS and a["id"] not in notas:
@@ -215,17 +302,17 @@ def listar(filtro: Optional[str] = None, _=Depends(_auth)):
                 "error": error_envio(a) if a.get("estado") == "fallida" else None,
             })
         items.append({
-            "id": t["id"], "nro_ticket": t.get("nro_ticket"), "poliza": t.get("poliza"),
+            "id": tid, "nro_ticket": t.get("nro_ticket"), "poliza": t.get("poliza"),
             "cliente_nombre": t.get("cliente_nombre"), "estado": t.get("estado"),
             "vence": t.get("vence_en"), "asunto_hilo": t.get("asunto_hilo"),
-            "delicado": bool(t.get("delicado")), "correo": _correo_ticket(repo, t["id"]),
+            "delicado": bool(t.get("delicado")), "correo": _formatear_correo(lote["correos"].get(tid)),
             "acciones": acc,
             "pendientes": sum(1 for x in acc if x["calificacion"] == "pendiente"),
             # Etapa 1 (proceso largo)
             "etapa": t.get("etapa"), "etapa_nombre": etiqueta(t.get("etapa"), t.get("proceso")),
             "etapa_desde": t.get("etapa_desde"), "proceso": t.get("proceso"), "producto": t.get("producto"),
             "nro_solicitud": t.get("nro_solicitud"), "identificado_por": t.get("identificado_por"),
-            "proximo_recordatorio": proximo_recordatorio(repo, t["id"]),
+            "proximo_recordatorio": _proximo_de_lista(lote["recordatorios"].get(tid, [])),
             "para_ceci": t["_para_ceci"],
             # Etapa 2 (corto + trámites)
             "titulo_hilo": t.get("titulo_hilo"), "guia_pendiente": t["_guia"],
@@ -264,16 +351,7 @@ def proximo_recordatorio(repo, ticket_id: int) -> Optional[dict]:
 def guia_pendiente(repo, ticket_id: int) -> Optional[dict]:
     """Etapa 2: la guía de aportación que espera a Ceci (si hay)."""
     for ap in _seguro(lambda: repo.listar_aprobaciones(ticket_id, estados=["pendiente"]), []):
-        datos = ap.get("datos") or {}
-        return {"id": ap["id"], "version": ap.get("version"), "texto": ap.get("texto"),
-                "por_telegram": bool(ap.get("telegram_msg_id")),
-                "monto": datos.get("monto") or "", "datos_deposito": datos.get("datos_deposito") or "",
-                # Lo que Ceci completa o confirma en esta guía (depende del producto).
-                "campos": [{"clave": k, "nombre": NOMBRES_CAMPOS[k], "valor": datos.get(k) or ""}
-                           for k in campos_guia(datos)],
-                "faltan": faltan_en_guia(datos),
-                "faltan_del_ticket": faltan_del_ticket(datos),  # póliza/ticket/nombre: bloquean la aprobación
-                "falta_completar": FALTA_COMPLETAR in (ap.get("texto") or "")}
+        return _formatear_guia(ap)
     return None
 
 
@@ -300,37 +378,44 @@ def cobranza_reciente(t: dict, ahora: Optional[datetime] = None) -> bool:
 _SIN_CALCULAR = object()
 
 
-def motivos_para_ceci(repo, t: dict, guia=_SIN_CALCULAR) -> list[str]:
+def motivos_para_ceci(repo, t: dict, guia=_SIN_CALCULAR, *,
+                      acciones: Optional[list[dict]] = None,
+                      eventos: Optional[list[dict]] = None,
+                      avisos: Optional[list[dict]] = None,
+                      recordatorios_escalados: Optional[list[dict]] = None) -> list[str]:
     """Por qué este ticket necesita a Ceci (vacío = no la necesita)."""
     motivos = []
     if (guia_pendiente(repo, t["id"]) if guia is _SIN_CALCULAR else guia):
         motivos.append("guia_por_aprobar")
     if t.get("etapa") and not t.get("identificado_por") and (t.get("estado") or "") != "resuelto":
         motivos.append("sin_identificar")
-    if _seguro(lambda: repo.listar_recordatorios(t["id"], estados=["escalado"]), []):
+    escalados = (_seguro(lambda: repo.listar_recordatorios(t["id"], estados=["escalado"]), [])
+                 if recordatorios_escalados is None else recordatorios_escalados)
+    if escalados:
         motivos.append("escalado")
-    if repo.listar_acciones(ticket_id=t["id"], estado="pendiente_ceci"):
+    acc_list = repo.listar_acciones(ticket_id=t["id"]) if acciones is None else acciones
+    if any(a.get("estado") == "pendiente_ceci" for a in acc_list):
         motivos.append("para_aprobar")
     # Correo a Allianz que no pudo ni armarse (ej. falta ALLIANZ_DEST): que no quede en silencio.
-    if any(a.get("tipo_accion") in ("escalar_allianz", "abrir_tramite")
-           for a in repo.listar_acciones(ticket_id=t["id"], estado="bloqueada")):
+    if any(a.get("estado") == "bloqueada" and a.get("tipo_accion") in ("escalar_allianz", "abrir_tramite")
+           for a in acc_list):
         motivos.append("escalacion_bloqueada")
-    if repo.listar_acciones(ticket_id=t["id"], estado="fallida"):
+    if any(a.get("estado") == "fallida" for a in acc_list):
         motivos.append("envio_fallido")
     # Sin novedades hace días (nota de reactivación vigente): Ceci pidió enterarse (revisión de diciembre).
     if (t.get("estado") or "") != "resuelto" and any(
-            a.get("tipo_accion") == "reactivacion" and es_nota_vigente(a, t)
-            for a in repo.listar_acciones(ticket_id=t["id"])):
+            a.get("tipo_accion") == "reactivacion" and es_nota_vigente(a, t) for a in acc_list):
         motivos.append("sin_novedades")
-    eventos = repo.listar_eventos(t["id"])
+    evs = repo.listar_eventos(t["id"]) if eventos is None else eventos
     if (t.get("estado") or "") == "solicitud":
         motivos.append("solicitud_tommy")
-    if eventos and eventos[-1].get("tipo_evento") == "revisar":
+    if evs and evs[-1].get("tipo_evento") == "revisar":
         motivos.append("revisar")
     desde = _parse_ts(t.get("etapa_desde"))
+    av_list = _seguro(lambda: repo.listar_avisos(t["id"]), []) if avisos is None else avisos
     if any(a.get("etapa") == "rebote_ticket_cerrado"
            and (desde is None or (_parse_ts(a.get("created_at")) or desde) >= desde)
-           for a in _seguro(lambda: repo.listar_avisos(t["id"]), [])):
+           for a in av_list):
         motivos.append("rebote")
     return motivos
 
@@ -422,9 +507,11 @@ def resolver_aprobacion(aprobacion_id: int, body: AprobacionIn, _=Depends(_auth)
         raise HTTPException(status_code=404, detail="aprobación no encontrada")
     por = f"panel:{(body.usuario or 'ceci').strip()[:40]}"
     if body.accion == "aprobar":
+        from app.rieles import telegram as _tg
         res = aprobaciones.aprobar(repo, aprobacion_id, por, monto=body.monto, datos_deposito=body.datos_deposito,
                                    solicitud=body.solicitud)
-        leyenda = "✅ Aprobada desde el panel: ya salió al cliente y al asesor."
+        leyenda = _tg._leyenda_autorizacion(repo, "✅ Aprobada desde el panel",
+                                            "sale al cliente y al asesor en unos minutos.")
     elif body.accion == "descartar":
         res = aprobaciones.descartar(repo, aprobacion_id, por)
         leyenda = "🗑 Descartada desde el panel: no se mandó nada."

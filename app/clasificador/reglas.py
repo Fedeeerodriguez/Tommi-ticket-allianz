@@ -43,6 +43,7 @@ _RE_RESPUESTA = re.compile(r"\s*(?:re|rv|fw|fwd|tr)\s*:", re.I)
 _RE_CODIGO = re.compile(r"\b(c[oó]digo\s+(?:de\s+)?(?:verificaci[oó]n|seguridad|acceso)|one[-\s]?time|otp|2fa|token)\b", re.I)
 _RE_AVISO_A_SEGUIR = re.compile(r"\s*(?:Allianz\s+M[eé]xico\s+lo\s+agreg[oó]\s+como\s+observador|"
                                 r"Notificaci[oó]n\s+Proceso\s+de\s+CANCELACI[OÓ]N)", re.I)
+_RE_AVISO_SINIESTRO = re.compile(r"\baviso\s+de\s+siniestro\b", re.I)
 # Fuera de alcance (Fase G): cobranza / saldo deudor ya lo cubre el WATI del equipo → NO genera
 # ticket. Se matchea sobre el ASUNTO (conservador) para no tragarse tickets reales que mencionen
 # "saldo" al pasar. Ampliar acá si aparecen otras notificaciones fuera de alcance (DAF/emisión).
@@ -113,6 +114,10 @@ def _clasificar_l1(correo: Correo) -> Clasificacion:
     # 0.c) Avisos automáticos con List-Unsubscribe que NO son publicidad (los sigue app/acciones/avisos_allianz).
     if _RE_AVISO_A_SEGUIR.match(nfc(asunto)) and es_correo_allianz(correo.remitente):
         return Clasificacion(TipoCorreo.G_SISTEMA, 0.9, "aviso de Allianz a seguir (observador / cancelación de pólizas)")
+    # 0.d) Aviso de Siniestro de Allianz: puede venir con List-Unsubscribe o desde notif@/aviso.electronico@.
+    #      Es delicado → siempre entra como ticket escalado a Ceci, nunca se descarta como publicidad/sistema.
+    if es_correo_allianz(correo.remitente) and _RE_AVISO_SINIESTRO.search(nfc(asunto)):
+        return Clasificacion(TipoCorreo.A_RESPUESTA_TICKET, 0.9, "aviso de siniestro de Allianz (delicado → Ceci)")
 
     # 1) Sistema / 2FA (muy barato y de alta certeza).
     remitente_local = correo.remitente.split("@")[0].lower()

@@ -114,6 +114,14 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
                      "destinatario": None,
                      "mensaje": f"Ticket DELICADO ({clf.tipo.value}) requiere intervención de Ceci. "
                                 f"Cliente: {ctx['cliente_nombre'] or '—'} · asunto: {correo.asunto}"})
+        from app.tickets.engine import delicado_avisa_asesor
+        if delicado_avisa_asesor(repo, {**ticket, "id": ticket_id}):
+            plan.append({"tipo_accion": "avisar_asesor", "canal": "wati", "rol": "asesor",
+                         "destinatario": asesor_dest, "numero": tel_asesor,
+                         "mensaje": f"Cancelación · Ticket {ctx.get('nro_ticket') or '—'}"
+                                    + (f" · {ctx['cliente_nombre']}" if ctx.get("cliente_nombre") else "")
+                                    + f": «{correo.asunto}». Contacta al cliente para revisar el caso "
+                                      f"(no se le escribió al cliente)."})
         return _persistir(repo, ticket_id, plan)
 
     # Capacitaciones, cursos y "te agregamos como observador": no son un trámite de un cliente. Van al equipo
@@ -420,6 +428,10 @@ def escanear_vencimientos(repo: Repositorio, ahora: datetime | None = None,
         falta = vd - ahora
         if falta > umbral:
             continue  # todavía lejos del vencimiento
+        vencido = falta.total_seconds() <= 0
+        # Aunque ya hayamos mandado el aviso previo (-24h), al vencer el ticket sí debe pasar a `por_cerrar`.
+        if vencido and t.get("estado") != "por_cerrar":
+            repo.actualizar_ticket(t["id"], estado="por_cerrar")
         # Dedup (bug fix): antes solo miraba estado='sugerida', pero la acción pasa a
         # 'pendiente_wati' tras el despacho → se apilaba uno por ciclo. Ahora dedup por
         # cualquier recordatorio_sla del ticket, también el ya enviado, fallido o descartado: sin eso, con el
@@ -427,14 +439,11 @@ def escanear_vencimientos(repo: Repositorio, ahora: datetime | None = None,
         if any(a.get("tipo_accion") == "recordatorio_sla" and a.get("estado") != "omitida"
                for a in repo.listar_acciones(ticket_id=t["id"])):
             continue
-        vencido = falta.total_seconds() <= 0
         etiqueta = "VENCIÓ" if vencido else f"vence en ~{int(falta.total_seconds() // 3600)}h"
         aid = repo.crear_accion(
             t["id"], "recordatorio_sla", "wati",
             {"rol": "asesor", "numero": t.get("telefono_asesor"),
              "mensaje": f"Ticket {t.get('nro_ticket') or '—'} {etiqueta}: responder en el hilo "
                         f"antes de que Allianz lo cierre por inactividad."})
-        if vencido and t.get("estado") != "por_cerrar":
-            repo.actualizar_ticket(t["id"], estado="por_cerrar")
         encoladas.append({"ticket_id": t["id"], "accion_id": aid, "vencido": vencido})
     return encoladas
