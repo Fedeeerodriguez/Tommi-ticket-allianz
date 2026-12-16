@@ -10,7 +10,8 @@ lógica de estados/eventos/delicado.
 from __future__ import annotations
 
 from app import config
-from app.acciones import avisos_allianz, cobranza, decidir_y_encolar, despachar_pendientes
+from app.acciones import avisos_allianz, avisos_equipo, cobranza, decidir_y_encolar, despachar_pendientes
+from app.acciones.motor import _persistir as _persistir_acciones
 from app.acciones.abrir_tramite import enlazar as enlazar_tramite
 from app.acciones.motor_etapas import EMISIONES, decidir_por_etapa, ticket_para_emision, usa_motor_etapas
 from app.clasificador import clasificar_l1, clasificar_l2
@@ -53,10 +54,13 @@ def n_extraer(estado: EstadoCorreo, repo: Repositorio) -> dict:
 def n_persistir(estado: EstadoCorreo, repo: Repositorio) -> dict:
     """Guarda el correo (idempotente) y decide si el flujo sigue o termina."""
     correo, clf, ent = estado["correo"], estado["clasificacion"], estado.get("entidades", {})
-    correo_id, es_nuevo = repo.guardar_correo(correo, clf, ent)
+    # Se guarda con `procesado=False` para que, si un nodo posterior falla (Notion, DB, red),
+    # el próximo ciclo vuelva a intentarlo en vez de descartarlo como "duplicado".
+    correo_id, es_nuevo = repo.guardar_correo(correo, clf, ent, procesado=False)
     if es_nuevo and es_reporte_propio(correo):
         # Los resúmenes que manda Tommy (cobranza a Yans va a integraciones@, que es el buzón que leemos):
         # se guardan, pero no son un ticket ni un aviso de Allianz.
+        repo.marcar_correo_procesado(correo_id)
         return {"correo_id": correo_id, "es_nuevo": es_nuevo, "fin": "reporte_propio", "ruta": ["persistir"]}
     if es_nuevo:
         # Solicitud firmada de un trámite nuestro que llega por correo (asesor, cliente o equipo): queda en el
@@ -64,6 +68,7 @@ def n_persistir(estado: EstadoCorreo, repo: Repositorio) -> dict:
         from app.acciones import solicitud_correo
         sol = solicitud_correo.procesar(repo, correo, correo_id, ent)
         if sol:
+            repo.marcar_correo_procesado(correo_id)
             return {"correo_id": correo_id, "es_nuevo": es_nuevo, "fin": sol["fin"],
                     "ticket_id": sol.get("ticket_id"), "ruta": ["persistir", "solicitud_correo"]}
     if not es_nuevo:
@@ -99,6 +104,8 @@ def n_persistir(estado: EstadoCorreo, repo: Repositorio) -> dict:
         # pago…): fuera de alcance, no crean ticket. Los delicados siguen el camino de siempre (Ceci).
         elif fin is None and etapa is None and _buzon_de_avisos(correo.remitente) and not es_delicado(correo):
             salida["fin"] = "fuera_de_alcance"
+    if es_nuevo and salida.get("fin"):
+        repo.marcar_correo_procesado(correo_id)
     return salida
 
 
@@ -228,17 +235,46 @@ def n_registrar_notion(estado: EstadoCorreo, repo: Repositorio) -> dict:
 def n_decidir(estado: EstadoCorreo, repo: Repositorio) -> dict:
     """Motor de acciones: encola lo que Tommy HARÍA (estado 'sugerida').
     Proceso largo + MOTOR_ETAPAS=1 → motor por etapa; el resto, el motor por tipo de correo."""
+    correo = estado["correo"]
+    ticket_id = estado["ticket_id"]
+    ticket_db = repo.obtener_ticket(ticket_id) or estado["ticket"]
+    # Capacitaciones, cursos y "te agregamos como observador" tampoco siguen el flujo de etapas de cliente.
+    if not ticket_db.get("delicado"):
+        especial = avisos_equipo.clasificar(correo.asunto, correo.cuerpo_texto)
+        if especial:
+            plan = avisos_equipo.aviso_equipo(especial, correo.asunto, correo.cuerpo_texto, ticket_db.get("nro_ticket"))
+            _persistir_acciones(repo, ticket_id, plan)
+            try:
+                repo.actualizar_ticket(ticket_id, estado="resuelto")
+                repo.agregar_evento(ticket_id, estado.get("correo_id"), "aviso_equipo",
+                                    f"Correo de {especial}: se avisó al equipo administrativo, sin seguimiento.")
+            except Exception:  # noqa: BLE001
+                pass
+            return {"acciones": plan, "ruta": ["decidir_equipo"]}
     etapa = _etapa(estado)
-    if etapa and usa_motor_etapas(etapa, repo.obtener_ticket(estado["ticket_id"])):
-        res = decidir_por_etapa(repo, estado["ticket_id"], etapa, correo_id=estado.get("correo_id"))
+    if etapa and usa_motor_etapas(etapa, ticket_db):
+        res = decidir_por_etapa(repo, ticket_id, etapa, correo_id=estado.get("correo_id"))
+        if avisos_equipo.hay_prorroga(correo.asunto, correo.cuerpo_texto):
+            for a in avisos_equipo.aviso_prorroga(correo.asunto, ticket_db.get("nro_ticket")):
+                aviso_id = repo.registrar_aviso(ticket_id, "prorroga", "yanelli",
+                                                ronda=int(estado.get("correo_id") or 1), canal="wati",
+                                                texto=a["mensaje"], correo_id=estado.get("correo_id"))
+                if aviso_id is not None:
+                    aid = repo.crear_accion(ticket_id, a["tipo_accion"], a["canal"],
+                                            {"rol": a.get("rol"), "destinatario": a.get("destinatario"),
+                                             "numero": a.get("numero"), "para": a.get("para"),
+                                             "mensaje": a.get("mensaje"), "aviso_id": aviso_id})
+                    res["plan"].append({**a, "accion_id": aid, "aviso_id": aviso_id, "ticket_id": ticket_id})
         return {"acciones": res["plan"], "etapa_resultado": res, "ruta": ["decidir_etapa"]}
-    plan = decidir_y_encolar(repo, estado["ticket_id"], estado["ticket"],
-                             estado["clasificacion"], estado["notion"], estado["correo"])
+    plan = decidir_y_encolar(repo, ticket_id, estado["ticket"],
+                             estado["clasificacion"], estado["notion"], correo)
     return {"acciones": plan, "ruta": ["decidir"]}
 
 
 def n_despachar(estado: EstadoCorreo, repo: Repositorio, emisor=None) -> dict:
     """Objetivo 2: ejecuta la cola (envío por SMTP). Solo si se pidió `despachar`."""
+    if estado.get("correo_id"):
+        repo.marcar_correo_procesado(estado["correo_id"])
     if not estado.get("despachar"):
         return {"ruta": ["despachar_omitido"]}
     res = despachar_pendientes(repo, emisor)

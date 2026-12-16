@@ -11,6 +11,9 @@
 # Local: `cp .env.example .env`, completar, `docker compose up -d --build`.
 
 x-common-env: &common-env
+  # --- Buzón principal (hola@) y direcciones propias de Babilonia ---
+  BUZON: ${BUZON:-hola@babilonia.ai}
+  BABILONIA_ADDRESSES: ${BABILONIA_ADDRESSES:-hola@babilonia.ai}
   # --- Gmail API (OAuth headless) ---
   GOOGLE_TOKEN: ${GOOGLE_TOKEN:-}
   TOMI_INTERNAL_KEY: ${TOMI_INTERNAL_KEY:-}
@@ -50,6 +53,7 @@ x-common-env: &common-env
   WATI_API_URL: ${WATI_API_URL:-}
   WATI_API_TOKEN: ${WATI_API_TOKEN:-}
   CECI_WHATSAPP: ${CECI_WHATSAPP:-}
+  EQUIPO_ADMIN_WHATSAPP: ${EQUIPO_ADMIN_WHATSAPP:-}
   # --- SLA ---
   SLA_DEFAULT_HORAS: ${SLA_DEFAULT_HORAS:-72}
   SLA_AVISO_HORAS: ${SLA_AVISO_HORAS:-24}
@@ -70,6 +74,7 @@ x-common-env: &common-env
   WATI_PLANTILLA_COBRANZA_ASESOR: ${WATI_PLANTILLA_COBRANZA_ASESOR:-tommy_cobranza_asesor}
   COBRANZA_PROP_PAGO: ${COBRANZA_PROP_PAGO:-Pago hecho}
   COBRANZA_VALOR_PAGADO: ${COBRANZA_VALOR_PAGADO:-aplicado}
+  COBRANZA_PAGO_DIAS: ${COBRANZA_PAGO_DIAS:-60}
   COBRANZA_AGRUPAR_DIAS: ${COBRANZA_AGRUPAR_DIAS:-30}
   # --- Motor por etapa (Etapas 1 y 2; apagado por default) ---
   MOTOR_ETAPAS: ${MOTOR_ETAPAS:-false}

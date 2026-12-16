@@ -69,8 +69,9 @@ def job_vigia(repo, arranque) -> dict:
     """Avisa por Telegram si el intake lleva más de INTAKE_ALERTA_MIN sin leer la casilla."""
     try:
         res = vigia.revisar(repo, arranque)
-    except Exception:  # noqa: BLE001
+    except Exception as ex:  # noqa: BLE001
         log.exception("vigía: no se pudo revisar el intake")
+        vigia.avisar_error_db(str(ex))
         return {"estado": "error"}
     if res["avisado"] or res["estado"] != "ok":
         log.warning("vigía: intake %s (%s min sin lectura)", res["estado"], res["minutos"])
