@@ -6,7 +6,10 @@ revisión de las calificaciones de diciembre).
     a un cliente que no existe, más un recordatorio).
   - curso / acceso a RPG → Jimena.
   - "te agregamos como observador" → solo Ceci (es para ella; no hay nada que pedirle al cliente).
-  - prórroga → además del asesor y el cliente, Yanelli.
+  - prórroga (en el asunto) y alta de asesor → Yanelli.
+  - cambio de agente y DAF → Ceci y José; devolución / aclaración de pagos → Ceci. Un solo aviso con lo que dice el
+    correo, sin recordatorios: una vez confirmado no hay seguimiento (Ceci, 04-06/12).
+  - prórroga mencionada en el cuerpo de un ticket de Allianz → además del asesor y el cliente, Yanelli.
 
 Los números salen de EQUIPO_ADMIN_WHATSAPP (JSON) y CECI_WHATSAPP. A quien le falta el número se le encola igual
 el aviso sin número: el despacho lo deja 'pendiente_wati' y se ve en el panel (nunca se manda a un número inventado).
@@ -25,6 +28,10 @@ CAPACITACION = "capacitacion"
 CURSO = "curso"
 OBSERVADOR = "observador"
 PRORROGA = "prorroga"
+CAMBIO_AGENTE = "cambio_agente"
+ALTA_ASESOR = "alta_asesor"
+DAF = "daf"
+PAGOS = "pagos"
 
 EQUIPO_CAPACITACION = ("anayansi", "yanelli", "jimena", "jose")
 
@@ -35,10 +42,26 @@ _RE_CAPACITACION = re.compile(
 _RE_CURSO = re.compile(r"acceso\s+a\s+rpg|\bcursos?\b", re.I)
 _RE_OBSERVADOR = re.compile(r"como\s+observador|observador\s+en\s+la\s+solicitud", re.I)
 _RE_PRORROGA = re.compile(r"pr[oó]rroga", re.I)
+_RE_CAMBIO_AGENTE = re.compile(r"cambio\s+(?:de\s+)?agente|endoso\s+cambio", re.I)
+_RE_ALTA_ASESOR = re.compile(r"alta\s+(?:de\s+)?(?:asesor|agente)", re.I)
+_RE_DAF = re.compile(r"\bdaf\b|actualizaci[oó]n\s+rc\b", re.I)
+_RE_PAGOS = re.compile(r"devoluci[oó]n\s+de\s+pago|aclaraci[oó]n\s+de\s+pagos?", re.I)
+
+# tipo → (a quién, cómo se llama en el aviso). Ceci va por CECI_WHATSAPP; el resto por EQUIPO_ADMIN_WHATSAPP.
+DESTINOS = {
+    CAPACITACION: ((*EQUIPO_CAPACITACION, "ceci"), "información de capacitación"),
+    CURSO: (("jimena",), "cursos"),
+    OBSERVADOR: (("ceci",), "observador"),
+    CAMBIO_AGENTE: (("ceci", "jose"), "cambio de agente"),
+    PRORROGA: (("yanelli",), "prórroga"),
+    ALTA_ASESOR: (("yanelli",), "alta de asesor"),
+    DAF: (("ceci", "jose"), "DAF / actualización de agente"),
+    PAGOS: (("ceci",), "pagos"),
+}
 
 
 def clasificar(asunto: Optional[str], cuerpo: Optional[str] = None) -> Optional[str]:
-    """'capacitacion' | 'curso' | 'observador' | None. Solo por el asunto (y el cuerpo para observador):
+    """Tipo de correo del equipo (ver DESTINOS) o None. Solo por el asunto (y el cuerpo para observador):
     un trámite de cliente que mencione 'curso' en el cuerpo no se desvía."""
     a = (asunto or "").strip()
     if _RE_CAPACITACION.search(a):
@@ -47,6 +70,17 @@ def clasificar(asunto: Optional[str], cuerpo: Optional[str] = None) -> Optional[
         return CURSO
     if _RE_OBSERVADOR.search(a) or _RE_OBSERVADOR.search((cuerpo or "")[:600]):
         return OBSERVADOR
+    # Correos administrativos directos (no son el trámite de un cliente): solo por el asunto.
+    if _RE_CAMBIO_AGENTE.search(a):
+        return CAMBIO_AGENTE
+    if _RE_PRORROGA.search(a):
+        return PRORROGA
+    if _RE_ALTA_ASESOR.search(a):
+        return ALTA_ASESOR
+    if _RE_DAF.search(a):
+        return DAF
+    if _RE_PAGOS.search(a):
+        return PAGOS
     return None
 
 
@@ -93,6 +127,11 @@ def aviso_equipo(tipo: str, asunto: Optional[str], cuerpo: Optional[str], nro_ti
     if tipo == OBSERVADOR:
         sol = f" {nro_ticket}" if nro_ticket else ""
         return [_aviso("ceci", f"Allianz te agregó como observador en la solicitud{sol}: «{asu}».")]
+    if tipo in DESTINOS:
+        paras, nombre = DESTINOS[tipo]
+        sol = f"Ticket {nro_ticket}: " if nro_ticket else ""
+        msg = f"{sol}Correo de {nombre}: «{asu}»." + (f" Se menciona que: {detalle}" if detalle else "")
+        return [_aviso(p, msg) for p in paras]
     return []
 
 

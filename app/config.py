@@ -166,6 +166,13 @@ ALLIANZ_DESDE_LECTURA = _bool("ALLIANZ_DESDE_LECTURA", "true")
 # dirección), por eso funciona aunque DRY_RUN=true.
 RESUMEN_EQUIPO_EMAIL = os.getenv("RESUMEN_EQUIPO_EMAIL", "")
 RESUMEN_HORA_MX = int(os.getenv("RESUMEN_HORA_MX", "9"))  # hora de México del resumen diario (lun-vie)
+# "Sin novedades": un ticket solo entra a la lista de Ceci si lleva al menos estos días sin actividad, y el correo
+# diario muestra como máximo RESUMEN_MAX_SIN_NOVEDADES de ellos (el resto va como "y N más"; el panel los lista todos).
+SIN_NOVEDADES_DIAS = int(os.getenv("SIN_NOVEDADES_DIAS", "7"))
+RESUMEN_MAX_SIN_NOVEDADES = int(os.getenv("RESUMEN_MAX_SIN_NOVEDADES", "15"))
+# Re-exigencia automática cuando Allianz contesta "fuera de tema". Apagada: confundía confirmaciones (cambio de
+# agente, avisos) con respuestas fuera de tema y le pedía a Allianz lo que no hacía falta (Ceci, 04-12/12).
+REEXIGIR_FUERA_DE_TEMA = _bool("REEXIGIR_FUERA_DE_TEMA", "false")
 
 # API del panel de seguimiento (la consume el frontend de Tomi; vive ACÁ, fuera de Tomi prod).
 # TOMI_JWT_SECRET: el SECRET_KEY con que Tomi firma la sesión → la API acepta la sesión de un admin
