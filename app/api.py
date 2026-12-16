@@ -585,6 +585,65 @@ def _correo_ticket(repo, ticket_id: int) -> Optional[dict]:
             "cuerpo": c.get("cuerpo_texto"), "fecha": c.get("fecha")}
 
 
+# ─────────────────────────── Re-exigir a Allianz desde el panel (botón de Ceci) ───────────────────────────
+class ReexigirIn(BaseModel):
+    instruccion: Optional[str] = None     # qué quiere que pida (opcional); orienta al agente
+    cuerpo: Optional[str] = None          # solo al enviar: el texto final (editado por Ceci)
+    usuario: Optional[str] = None
+
+
+@app.post("/api/tickets-allianz/{ticket_id}/reexigir/borrador")
+def reexigir_borrador(ticket_id: int, body: ReexigirIn, _=Depends(_auth)):
+    """Ceci lee el correo/caso y pide que el agente redacte la re-exigencia. NO guarda ni envía nada:
+    devuelve el borrador para que lo revise, lo edite y recién ahí lo mande con /reexigir."""
+    from app.acciones.motor import _historial_ticket
+    from app.agentes import guardarrailes, redactar_allianz
+    repo = _get_repo()
+    t = repo.obtener_ticket(ticket_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="ticket no encontrado")
+    c = _correo_ticket(repo, ticket_id) or {}
+    asunto = c.get("asunto") or t.get("asunto_hilo") or ""
+    texto = c.get("cuerpo") or ""
+    ctx = {"nro_ticket": t.get("nro_ticket"), "poliza": t.get("poliza"), "cliente_nombre": t.get("cliente_nombre"),
+           "asunto": asunto, "novedad_allianz": guardarrailes.limpiar_mensaje_allianz(texto),
+           "autor_mensaje_allianz": guardarrailes.autor_del_asunto(asunto),
+           "historial": _historial_ticket(repo, ticket_id)}
+    orq = redactar_allianz(ctx, mensaje_allianz=texto, instruccion=body.instruccion or "")
+    if not orq:
+        raise HTTPException(status_code=503, detail="el agente no pudo redactar ahora (sin IA disponible): "
+                                                    "escribí el correo a mano")
+    if not orq.get("cuerpo_allianz"):
+        raise HTTPException(status_code=422, detail=f"el borrador no pasó los controles ({orq.get('descartado')}): "
+                                                    "probá con una indicación más concreta o escribilo a mano")
+    return {"ok": True, "cuerpo": orq["cuerpo_allianz"], "nota": orq.get("nota_asertividad") or "",
+            "fuera_de_tema": bool(orq.get("fuera_de_tema")), "tramite_resuelto": bool(orq.get("tramite_resuelto")),
+            "asunto": t.get("asunto_hilo") or asunto, "correo_allianz": c or None}
+
+
+@app.post("/api/tickets-allianz/{ticket_id}/reexigir")
+def reexigir_enviar(ticket_id: int, body: ReexigirIn, _=Depends(_auth)):
+    """Ceci aprueba el texto (ya revisado en el panel): se encola el correo a Allianz EN EL HILO del ticket ya
+    con su visto bueno, y sale en el próximo ciclo del despacho (respetando DRY_RUN y el interruptor de envío)."""
+    from app.acciones.motor import _ya_pendiente_allianz
+    repo = _get_repo()
+    t = repo.obtener_ticket(ticket_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="ticket no encontrado")
+    cuerpo = (body.cuerpo or "").strip()
+    if len(cuerpo) < 20:
+        raise HTTPException(status_code=400, detail="falta el texto del correo")
+    if _ya_pendiente_allianz(repo, ticket_id):
+        raise HTTPException(status_code=409, detail="ya hay un correo a Allianz esperando salir en este ticket")
+    por = f"panel:{(body.usuario or 'ceci').strip()[:40]}"
+    aid = repo.crear_accion(ticket_id, "enviar_a_allianz", "email",
+                            {"rol": "allianz", "destinatario": None, "cuerpo": cuerpo,
+                             "mensaje": "Re-exigencia pedida por Ceci desde el panel."})
+    repo.actualizar_accion(aid, "sugerida", {"aprobado_por": por})
+    repo.agregar_evento(ticket_id, None, "reexigencia", f"Re-exigencia a Allianz redactada y aprobada por {por}")
+    return {"ok": True, "accion_id": aid, "estado": "sugerida", "motivo": "sale en el próximo ciclo"}
+
+
 class CalificacionIn(BaseModel):
     calificacion: str
     nota: Optional[str] = None
