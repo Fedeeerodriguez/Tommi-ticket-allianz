@@ -71,6 +71,7 @@ _USUARIO = (
     "Contexto del ticket (JSON; incluye `historial` = bitácora del hilo con lo que ya pasó):\n"
     "{ctx}\n\n"
     "Último mensaje recibido de Allianz (puede venir vacío):\n{mensaje_allianz}\n\n"
+    "{instruccion}"
     "Usá el `historial` para saber qué se pidió antes y no repetir ni contradecir. "
     "Redactá el cuerpo del correo para Allianz y evaluá si su última respuesta quedó FUERA DE "
     "TEMA respecto de lo que se venía pidiendo (marcá `fuera_de_tema` en ese caso)."
@@ -86,8 +87,11 @@ def _construir_llm():
     return llm.with_structured_output(PlanAllianz)
 
 
-def redactar_allianz(ctx: dict, mensaje_allianz: str = "") -> Optional[dict]:
+def redactar_allianz(ctx: dict, mensaje_allianz: str = "", instruccion: str = "") -> Optional[dict]:
     """Redacta el cuerpo del correo a Allianz (asertivo) para el contexto dado.
+
+    `instruccion`: indicación de Ceci desde el panel ("pedí el estado de cuenta") que orienta el correo; no
+    reemplaza las reglas duras ni los guardarraíles.
 
     Devuelve {"cuerpo_allianz", "fuera_de_tema", "nota_asertividad", "tramite_resuelto"} o None.
     Si el cuerpo rompe una regla dura (guardarraíles), se descarta: `cuerpo_allianz`=None y
@@ -100,7 +104,9 @@ def redactar_allianz(ctx: dict, mensaje_allianz: str = "") -> Optional[dict]:
         from langchain_core.messages import HumanMessage, SystemMessage
 
         contenido = _USUARIO.format(ctx=_json.dumps(ctx, ensure_ascii=False),
-                                    mensaje_allianz=(mensaje_allianz or "")[:3000])
+                                    mensaje_allianz=(mensaje_allianz or "")[:3000],
+                                    instruccion=(f"Indicación de Ceci (equipo de Babilonia) sobre qué pedir: "
+                                                 f"{instruccion.strip()[:500]}\n\n" if (instruccion or "").strip() else ""))
         salida: PlanAllianz = _construir_llm().invoke(
             [SystemMessage(content=_SISTEMA), HumanMessage(content=contenido)]
         )
