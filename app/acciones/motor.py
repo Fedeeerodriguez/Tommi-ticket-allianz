@@ -126,7 +126,7 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
 
     # Capacitaciones, cursos y "te agregamos como observador": no son un trámite de un cliente. Van al equipo
     # administrativo (o solo a Ceci), sin recordatorios ni seguimiento (Ceci, 02-12/12).
-    especial = avisos_equipo.clasificar(correo.asunto, correo.cuerpo_texto)
+    especial = None if avisos_equipo.abierto_por_nosotros(ticket) else avisos_equipo.clasificar(correo.asunto, correo.cuerpo_texto)
     if especial:
         plan = avisos_equipo.aviso_equipo(especial, correo.asunto, correo.cuerpo_texto, ticket.get("nro_ticket"))
         _persistir(repo, ticket_id, plan)

@@ -239,7 +239,7 @@ def n_decidir(estado: EstadoCorreo, repo: Repositorio) -> dict:
     ticket_id = estado["ticket_id"]
     ticket_db = repo.obtener_ticket(ticket_id) or estado["ticket"]
     # Capacitaciones, cursos y "te agregamos como observador" tampoco siguen el flujo de etapas de cliente.
-    if not ticket_db.get("delicado"):
+    if not ticket_db.get("delicado") and not avisos_equipo.abierto_por_nosotros(ticket_db):
         especial = avisos_equipo.clasificar(correo.asunto, correo.cuerpo_texto)
         if especial:
             plan = avisos_equipo.aviso_equipo(especial, correo.asunto, correo.cuerpo_texto, ticket_db.get("nro_ticket"))

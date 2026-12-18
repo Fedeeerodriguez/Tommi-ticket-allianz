@@ -178,3 +178,29 @@ def test_sin_novedades_espera_los_dias_y_el_resumen_lo_topa(repo, monkeypatch):
     assert all("sin_novedades" in motivos_para_ceci(repo, repo.obtener_ticket(i)) for i in ids)
     _, cuerpo, _ = construir_digest(repo)
     assert cuerpo.count("• Ticket") == 2 and "y 2 tickets más sin novedades" in cuerpo
+
+
+# --- Conducto de cobro y aplicación de pago (Ceci, 17/12) ------------------------------------------------------
+
+@pytest.mark.parametrize("asunto,cuerpo", [
+    ("CAMBIO CONDUCTO DE COBRO póliza 123", "x"),
+    ("RE: Cambio de conducto de cobro", "x"),
+    ("Solicitud", "Por favor tramitar el cambio conducto de cobro de la póliza"),
+])
+def test_cambio_de_conducto_de_cobro_solo_a_yanelli(repo, asunto, cuerpo):
+    tk, plan = encolar(repo, asunto, cuerpo, tipo=TipoCorreo.A_RESPUESTA_TICKET)
+    assert [a["para"] for a in plan] == ["Yanelli"] and plan[0]["numero"] == "5511"
+    assert repo.obtener_ticket(tk)["estado"] == "resuelto"
+
+
+def test_aplicacion_de_pago_solo_se_valida_con_administrativos(repo):
+    tk, plan = encolar(repo, "Recordatorio aplicación de pago póliza 55", "Favor de aplicar el pago",
+                       tipo=TipoCorreo.A_RESPUESTA_TICKET)
+    assert {a["para"] for a in plan} == {"Yanelli", "Ceci"}
+    assert all("validar con Administrativos" in a["mensaje"] for a in plan)
+    assert not any(a["rol"] in ("cliente", "asesor", "allianz") or a["tipo_accion"] == "recordatorio" for a in plan)
+    assert repo.obtener_ticket(tk)["estado"] == "resuelto"
+
+
+def test_el_tramite_aplicacion_de_pago_que_abrimos_no_se_desvia():
+    assert avisos_equipo.clasificar("Aplicación de pago - Póliza 123", "Adjuntamos: formato.pdf.") is None
