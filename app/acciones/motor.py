@@ -126,7 +126,7 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
 
     # Capacitaciones, cursos y "te agregamos como observador": no son un trámite de un cliente. Van al equipo
     # administrativo (o solo a Ceci), sin recordatorios ni seguimiento (Ceci, 02-12/12).
-    especial = avisos_equipo.clasificar(correo.asunto, correo.cuerpo_texto)
+    especial = None if avisos_equipo.abierto_por_nosotros(ticket) else avisos_equipo.clasificar(correo.asunto, correo.cuerpo_texto)
     if especial:
         plan = avisos_equipo.aviso_equipo(especial, correo.asunto, correo.cuerpo_texto, ticket.get("nro_ticket"))
         _persistir(repo, ticket_id, plan)
@@ -175,8 +175,8 @@ def decidir_y_encolar(repo: Repositorio, ticket_id: int, ticket: dict,
                                 f"Correo a Allianz de la IA descartado: {orq['descartado']}")
         # Solo con cuerpo VALIDADO (los guardarraíles lo anulan si inventa) y si el trámite no
         # quedó resuelto según la IA. Sin cuerpo válido no se re-exige: mejor nada que inventar.
-        if (orq.get("fuera_de_tema") and orq.get("cuerpo_allianz") and not orq.get("tramite_resuelto")
-                and not _ya_pendiente_allianz(repo, ticket_id)):
+        if (config.REEXIGIR_FUERA_DE_TEMA and orq.get("fuera_de_tema") and orq.get("cuerpo_allianz")
+                and not orq.get("tramite_resuelto") and not _ya_pendiente_allianz(repo, ticket_id)):
             plan.append({"tipo_accion": "enviar_a_allianz", "canal": "email", "rol": "allianz",
                          "destinatario": None,
                          "mensaje": "Re-exigencia: Allianz respondió fuera de tema.",

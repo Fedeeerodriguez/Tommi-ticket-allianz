@@ -71,7 +71,13 @@ def construir_digest(repo: Repositorio) -> tuple[str, str, str] | None:
     if not tickets:
         return None
     lineas, claves = [], []
-    for t in tickets:
+    # Los que solo están "sin novedades" se topan: Ceci necesita ver primero lo que requiere su decisión.
+    solo_sn = [t for t in tickets if t["_motivos"] == ["sin_novedades"]]
+    otros = [t for t in tickets if t["_motivos"] != ["sin_novedades"]]
+    solo_sn.sort(key=lambda t: str(t.get("ultima_actividad") or ""))   # los más antiguos primero
+    resto = max(0, len(solo_sn) - config.RESUMEN_MAX_SIN_NOVEDADES)
+    visibles = otros + solo_sn[:config.RESUMEN_MAX_SIN_NOVEDADES]
+    for t in visibles:
         quien = " · ".join(x for x in (t.get("cliente_nombre"), t.get("poliza")) if x) or (t.get("asunto_hilo") or "")[:60]
         nro = f"Ticket {t['nro_ticket']}" if t.get("nro_ticket") else f"Interno {t['id']}"
         linea = f"• {nro} — {quien}: {', '.join(MOTIVOS.get(m, m) for m in t['_motivos'])}"
@@ -80,6 +86,8 @@ def construir_digest(repo: Repositorio) -> tuple[str, str, str] | None:
         lineas.append(linea)
         claves.append(f"{t['id']}:{','.join(sorted(t['_motivos']))}")
     huella = hashlib.sha256("|".join(sorted(claves)).encode()).hexdigest()[:16]
+    if resto:
+        lineas.append(f"… y {resto} ticket{'s' if resto != 1 else ''} más sin novedades (están en «Para Ceci» del panel).")
     n = len(tickets)
     hoy = datetime.now(MEXICO).strftime("%d/%m")
     asunto = f"[Tommi] {n} ticket{'s' if n != 1 else ''} Allianz te esperan en el panel — {hoy}"

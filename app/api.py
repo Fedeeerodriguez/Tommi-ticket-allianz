@@ -405,7 +405,9 @@ def motivos_para_ceci(repo, t: dict, guia=_SIN_CALCULAR, *,
     # Sin novedades hace días (nota de reactivación vigente): Ceci pidió enterarse (revisión de diciembre).
     if (t.get("estado") or "") != "resuelto" and any(
             a.get("tipo_accion") == "reactivacion" and es_nota_vigente(a, t) for a in acc_list):
-        motivos.append("sin_novedades")
+        ult = _parse_ts(t.get("ultima_actividad"))
+        if ult is None or (datetime.now(timezone.utc) - ult).days >= config.SIN_NOVEDADES_DIAS:
+            motivos.append("sin_novedades")
     evs = repo.listar_eventos(t["id"]) if eventos is None else eventos
     if (t.get("estado") or "") == "solicitud":
         motivos.append("solicitud_tommy")
