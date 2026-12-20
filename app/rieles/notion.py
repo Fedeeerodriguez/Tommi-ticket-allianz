@@ -21,6 +21,7 @@ import unicodedata
 import urllib.request
 
 from app import config
+from app.rieles import espejo as _esp
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +115,9 @@ def esquema(db_id: str) -> dict:
     if not db_id:
         return {}
     if db_id not in _cache_schema:
-        _cache_schema[db_id] = _get(f"{_API}/databases/{db_id}").get("properties", {}) or {}
+        # Con el espejo no hace falta preguntarle a Notion cómo se llaman y de qué tipo son las columnas.
+        desde_espejo = _esp.esquema(db_id) if _esp.modo() == "espejo" else None
+        _cache_schema[db_id] = desde_espejo or _get(f"{_API}/databases/{db_id}").get("properties", {}) or {}
     return _cache_schema[db_id]
 
 
@@ -153,6 +156,8 @@ def valor(prop: dict | None):
     if not prop:
         return None
     t = prop.get("type")
+    if t == "plano":  # fila que viene del espejo (ya aplanada)
+        return _esp.valor_plano(prop)
     v = prop.get(t)
     if t in ("title", "rich_text"):
         return "".join(x.get("plain_text", "") for x in (v or [])) or None
@@ -200,7 +205,13 @@ CAMPOS_EMISION = {
 
 def _query_completo(db_id: str, filt: dict, page_size: int = 1) -> tuple[list[dict], bool]:
     """(resultados, hay_mas). Los más nuevos primero."""
-    if not (config.NOTION_TOKEN and db_id):
+    if not db_id:
+        return [], False
+    if _esp.modo() == "espejo":
+        r = _esp.consultar(db_id, filt, page_size)
+        if r is not None:
+            return r
+    if not config.NOTION_TOKEN:
         return [], False
     body: dict = {"page_size": page_size,
                   "sorts": [{"timestamp": "created_time", "direction": "descending"}]}
@@ -243,6 +254,13 @@ def misma_poliza(a, b) -> bool:
 
 
 def buscar_emisiones(campo: str, op: str, valor_buscado, page_size: int = 20) -> tuple[list[dict], bool]:
+    r = _buscar_emisiones(campo, op, valor_buscado, page_size)
+    if _esp.modo() == "sombra":
+        _esp.sombra("buscar_emisiones", lambda: _buscar_emisiones(campo, op, valor_buscado, page_size), r)
+    return r
+
+
+def _buscar_emisiones(campo: str, op: str, valor_buscado, page_size: int = 20) -> tuple[list[dict], bool]:
     """Filas de Emisiones (ya extraídas) donde `campo` (lógico) cumple `op`. → (filas, hay_mas).
     Solo lectura. Si el campo no mapea o no hay Notion → ([], False)."""
     db = descubrir_db("emisiones")
@@ -286,6 +304,14 @@ def _extraer(page: dict, mapa: dict) -> dict:
 
 def resolver_emision(poliza: str | None = None, nro_solicitud=None,
                      cliente_correo: str | None = None) -> dict:
+    r = _resolver_emision(poliza, nro_solicitud, cliente_correo)
+    if _esp.modo() == "sombra":
+        _esp.sombra("resolver_emision", lambda: _resolver_emision(poliza, nro_solicitud, cliente_correo), r)
+    return r
+
+
+def _resolver_emision(poliza: str | None = None, nro_solicitud=None,
+                      cliente_correo: str | None = None) -> dict:
     """Cruza la base Emisiones por póliza (preferido) → nº de solicitud → correo del cliente.
     Devuelve los datos de contacto de cliente y asesor (incluye teléfonos para WATI). {} si nada."""
     db = descubrir_db("emisiones")
@@ -327,6 +353,10 @@ CAMPOS_COBRANZA = {
 
 def _query_todo(db_id: str, filt: dict, maximo: int = 2000) -> list[dict]:
     """Todas las páginas que cumplen el filtro (paginando), hasta `maximo`."""
+    if _esp.modo() == "espejo":
+        r = _esp.consultar(db_id, filt, maximo, mas_nuevas_primero=False)
+        if r is not None:
+            return r[0]
     out, cursor = [], None
     while len(out) < maximo:
         body: dict = {"page_size": 100, "filter": filt}
@@ -341,10 +371,17 @@ def _query_todo(db_id: str, filt: dict, maximo: int = 2000) -> list[dict]:
 
 
 def polizas_pagadas(polizas: list[str]) -> set[str]:
+    r = _polizas_pagadas(polizas)
+    if _esp.modo() == "sombra":
+        _esp.sombra("polizas_pagadas", lambda: sorted(_polizas_pagadas(polizas)), sorted(r))
+    return r
+
+
+def _polizas_pagadas(polizas: list[str]) -> set[str]:
     """De `polizas`, las que en la tabla de Cobranzas tienen "Pago hecho" = aplicado (las marca Yans, 17/11).
     Mira solo filas editadas en los últimos COBRANZA_PAGO_DIAS. Sin Notion o sin la columna → set()."""
     db = descubrir_db("cobranzas")
-    if not (polizas and db and config.NOTION_TOKEN):
+    if not (polizas and db and (config.NOTION_TOKEN or _esp.modo() == "espejo")):
         return set()
     mapa = mapear_campos(db, CAMPOS_COBRANZA)
     if not (mapa.get("poliza") and mapa.get("pago")):
