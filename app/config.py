@@ -98,6 +98,12 @@ NOTION_DB_ASESORES = os.getenv("NOTION_DB_ASESORES", "")
 NOTION_DB_EMISIONES = os.getenv("NOTION_DB_EMISIONES", "")
 NOTION_DB_COBRANZAS = os.getenv("NOTION_DB_COBRANZAS", "")
 NOTION_DB_CLIENTES = os.getenv("NOTION_DB_CLIENTES", "")
+# Lectura desde el espejo de Notion (Postgres de Tommy, esquema notion_espejo) en vez de Notion:
+#   notion = como siempre · sombra = responde Notion y compara con el espejo · espejo = responde el espejo
+# (si el espejo falla o la base está atrasada, cae a Notion). Solo LECTURA; las escrituras siguen yendo a Notion.
+LECTURA_ESPEJO = os.getenv("LECTURA_ESPEJO", "notion").strip().lower()
+ESPEJO_DATABASE_URL = os.getenv("ESPEJO_DATABASE_URL", "")
+ESPEJO_MAX_ATRASO_SEG = int(os.getenv("ESPEJO_MAX_ATRASO_SEG", "900"))
 # Base de REVISIÓN (sandbox): panel 'Ticket Allianz Seguimiento' donde el equipo evalúa las
 # respuestas/acciones propuestas (Veredicto: Pendiente/Aprobado/Rechazado). Vacío = no sincroniza.
 NOTION_DB_SEGUIMIENTO = os.getenv("NOTION_DB_SEGUIMIENTO", "")
