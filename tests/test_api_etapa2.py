@@ -44,6 +44,15 @@ def test_guia_por_aprobar_en_para_ceci(cli):
     assert g["faltan"] == ["monto"]
 
 
+def test_la_lista_trae_las_fechas_para_filtrar_y_ordenar(cli):
+    """El panel de Ceci filtra por fecha y ordena con `creado` y `ultima_actividad`."""
+    c, repo = cli
+    tk = corto(repo)
+    item = next(i for i in c.get("/api/tickets-allianz").json()["items"] if i["id"] == tk)
+    assert item["creado"] and item["ultima_actividad"]
+    assert isinstance(item["creado"], str) and item["creado"][:4].isdigit()
+
+
 def test_aprobar_desde_el_panel(cli):
     c, repo = cli
     tk = corto(repo)
