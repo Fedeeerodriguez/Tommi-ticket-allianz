@@ -238,6 +238,13 @@ def precargar_lote(repo, ticket_ids: list[int]) -> dict:
     }
 
 
+def _iso(v) -> Optional[str]:
+    """Fecha como texto ISO (Postgres devuelve datetime, SQLite texto); None si no hay."""
+    if v is None or v == "":
+        return None
+    return v.isoformat() if hasattr(v, "isoformat") else str(v)
+
+
 @app.get("/api/tickets-allianz")
 def listar(filtro: Optional[str] = None, _=Depends(_auth)):
     """`filtro=para_ceci` → solo lo que necesita a Ceci (aunque el ticket esté cerrado): revisar,
@@ -305,6 +312,8 @@ def listar(filtro: Optional[str] = None, _=Depends(_auth)):
             "id": tid, "nro_ticket": t.get("nro_ticket"), "poliza": t.get("poliza"),
             "cliente_nombre": t.get("cliente_nombre"), "estado": t.get("estado"),
             "vence": t.get("vence_en"), "asunto_hilo": t.get("asunto_hilo"),
+            # Fechas para que el panel filtre y ordene (solo lectura; no cambian el comportamiento del gestor).
+            "creado": _iso(t.get("created_at")), "ultima_actividad": _iso(t.get("ultima_actividad")),
             "delicado": bool(t.get("delicado")), "correo": _formatear_correo(lote["correos"].get(tid)),
             "acciones": acc,
             "pendientes": sum(1 for x in acc if x["calificacion"] == "pendiente"),
